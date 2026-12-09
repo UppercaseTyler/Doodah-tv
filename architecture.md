@@ -92,6 +92,34 @@ playable stream URL
 
 This boundary prevents provider-specific session initialization, page parsing, URL extraction, and other quirks from leaking into the HTTP server.
 
+## MJPEG-only Ozolio cameras
+
+`ResolvedStream.media_format` distinguishes ordinary `M3U8` delivery from
+`MJPEG`. The Ozolio provider still prefers any supported HLS output; only a
+camera without HLS selects its MJPEG output. The provider also supplies its
+session-info URL so the generic conversion manager need not discover Ozolio IDs.
+
+`mjpeg_manager.py` owns per-channel encoder lifecycle, not the offline manager.
+Each channel has a separate lock and one shared worker. Startup is bounded;
+FFmpeg network reads time out after ten seconds. Clients fetch a stable local
+playlist whose segment paths contain a unique worker generation. FFmpeg writes
+segments/playlists atomically, keeps a bounded rolling window, and starts HLS
+sequence numbers from epoch time with a discontinuity marker after restarts.
+
+Requests renew the worker's idle lease. A lazy cleanup thread stops unused,
+failed, or stale workers and removes their media. Its session-info poll matches
+the Ozolio player's ten-second cadence. Failed session checks retire the worker;
+the next playlist request goes through normal provider resolution again. If
+resolution or conversion fails, the existing sleeping-giraffe path handles it.
+This is request-driven retry, not seamless source switching or a global health
+engine. The bridge/player still needs to follow refreshed HLS and redirects.
+
+The conversion uses software H.264 and silent AAC at source resolution/10 fps,
+with the tested ultrafast/CRF28/constrained-bitrate profile. Ordinary HLS and
+YouTube channels remain direct and do not start conversion workers. No new
+channel config fields are required. CPU, startup buffering, and incoming MJPEG
+bandwidth are explicit costs of this limited media-processing exception.
+
 ## Offline fallback
 
 Doodah owns its offline fallback behavior.
@@ -110,7 +138,7 @@ local HLS for channel 102
 redirect to /offline/102/playlist.m3u8
 ```
 
-The offline media path is the intentional exception to the rule that Doodah does not handle media: Doodah owns this media because it generates the fallback locally.
+The offline media path is one intentional exception to direct upstream delivery. MJPEG-only camera conversion is the other; both produce local HLS on demand.
 
 ### `offline_manager.py`
 

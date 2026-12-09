@@ -4,10 +4,12 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 import atexit
 import mimetypes
+import re
 
 import yaml
 
 from offline_manager import OfflineManager
+from mjpeg_manager import MJPEGManager
 from providers.hls import HLSProvider
 from providers.ozolio import OzolioProvider
 from providers.youtube import YouTubeProvider
@@ -25,7 +27,9 @@ PROVIDERS = {
 }
 
 OFFLINE_MANAGER = OfflineManager()
+MJPEG_MANAGER = MJPEGManager()
 atexit.register(OFFLINE_MANAGER.stop_all)
+atexit.register(MJPEG_MANAGER.stop_all)
 
 
 def log(message: str) -> None:
@@ -59,6 +63,10 @@ class DoodahRequestHandler(BaseHTTPRequestHandler):
 
         if parsed_path.startswith("/channel/"):
             self.serve_channel(parsed_path)
+            return
+
+        if parsed_path.startswith("/mjpeg/"):
+            self.serve_mjpeg_file(parsed_path)
             return
 
         if parsed_path.startswith("/logos/"):
@@ -129,20 +137,69 @@ class DoodahRequestHandler(BaseHTTPRequestHandler):
             content_type,
         )
 
-    def serve_channel(self, path: str) -> None:
-        channel_number = int(
-            path.replace("/channel/", "")
-        )
+    def serve_mjpeg_file(self, path: str) -> None:
+        playlist = re.fullmatch(r"/mjpeg/(\d+)/playlist\.m3u8", path)
+        if playlist:
+            # Resolve a fresh Ozolio session if the encoder died or stalled.
+            self.serve_channel(f"/channel/{playlist[1]}", managed_playlist=True)
+            return
+        segment = re.fullmatch(r"/mjpeg/(\d+)/([a-f0-9]{32})/(segment_\d+\.ts)", path)
+        if not segment:
+            self.send_error(404, "Invalid MJPEG path")
+            return
+        try:
+            content = MJPEG_MANAGER.segment_content(int(segment[1]), segment[2], segment[3])
+        except FileNotFoundError:
+            self.send_error(404, "MJPEG segment expired")
+            return
+        self.send_media(content, "video/mp2t")
+
+    def send_media(self, content: bytes, content_type: str) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(content)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(content)
+
+    def serve_channel(self, path: str, managed_playlist=False) -> None:
+        match = re.fullmatch(r"/channel/(\d+)", path)
+        if not match:
+            self.send_error(404, "Invalid channel")
+            return
+        channel_number = int(match[1])
 
         config = load_config()
 
         for channel in config["channels"]:
             if channel["number"] != channel_number:
                 continue
+            if not channel.get("enabled", True):
+                MJPEG_MANAGER.stop(channel_number)
+                self.send_error(404, "Channel disabled")
+                return
 
             try:
-                provider = PROVIDERS[channel["source"]]
-                stream = provider.resolve(channel)
+                playlist_path = MJPEG_MANAGER.existing_playlist(channel_number)
+                stream = None
+                if playlist_path is None:
+                    provider = PROVIDERS[channel["source"]]
+                    stream = provider.resolve(channel)
+                    if stream.media_format == "MJPEG":
+                        playlist_path = MJPEG_MANAGER.get_or_start(
+                            channel_number, stream.url, stream.session_info_url)
+
+                if playlist_path is not None:
+                    if managed_playlist:
+                        content = MJPEG_MANAGER.playlist_content(channel_number, playlist_path)
+                        self.send_media(content.encode("utf-8"), "application/vnd.apple.mpegurl")
+                    else:
+                        self.send_response(302)
+                        self.send_header("Location", f"http://{config['server']['host']}:"
+                                         f"{config['server']['port']}/mjpeg/{channel_number}/playlist.m3u8")
+                        self.send_header("Cache-Control", "no-store")
+                        self.end_headers()
+                    return
 
                 log(
                     f"channel={channel_number} "
@@ -241,4 +298,10 @@ def start_server(server_config: dict) -> None:
     log("  /channel/<number>")
     log("  /offline/<channel>/<filename>")
 
-    server.serve_forever()
+    log("  /mjpeg/<channel>/playlist.m3u8 (on-demand MJPEG conversion)")
+    try:
+        server.serve_forever()
+    finally:
+        server.server_close()
+        MJPEG_MANAGER.stop_all()
+        OFFLINE_MANAGER.stop_all()

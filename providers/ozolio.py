@@ -1,6 +1,6 @@
 import json
 import re
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 
 import requests
 
@@ -19,10 +19,13 @@ class OzolioProvider(Provider):
         init_data = self.initialize_session(server, object_id, url)
         session_id = init_data["session"]["id"]
 
-        output = self.find_m3u8_output(init_data["outputs"])
-        open_data = self.open_output(server, session_id, output["id"])
+        output, media_format = self.find_output(init_data["outputs"])
+        open_data = self.open_output(server, session_id, output["id"], media_format)
 
-        stream_url = self.extract_stream_url(open_data)
+        stream_url = (self.extract_stream_url(open_data) if media_format == "M3U8"
+                      else open_data["output"]["source"])
+        if urlparse(stream_url).scheme not in {"http", "https"}:
+            raise ValueError("Ozolio returned an unsupported stream URL")
 
         return ResolvedStream(
             name=channel["name"],
@@ -30,6 +33,9 @@ class OzolioProvider(Provider):
             enabled=channel["enabled"],
             source=channel["source"],
             url=stream_url,
+            media_format=media_format,
+            session_info_url=(f"{server}/ses.api?" + urlencode({"cmd": "info", "oid": session_id})
+                              if media_format == "MJPEG" else None),
             guide_title=channel.get("guide_title", channel["name"]),
             guide_description=channel.get(
                 "guide_description",
@@ -156,14 +162,37 @@ class OzolioProvider(Provider):
 
         raise ValueError("No live M3U8 output found")
 
-    def open_output(self, server: str, session_id: str, output_id: str) -> dict:
+    def find_output(self, outputs: list) -> tuple[dict, str]:
+        # Keep direct HLS delivery whenever the camera offers it.
+        try:
+            return self.find_m3u8_output(outputs), "M3U8"
+        except ValueError:
+            pass
+        def supports_mjpeg(output):
+            formats = output.get("formats") or []
+            if isinstance(formats, str):
+                formats = formats.split(";")
+            return "MJPEG" in formats
+
+        candidates = [output for output in outputs
+                      if supports_mjpeg(output)
+                      and output.get("type") != "preroll"]
+        for output in candidates:
+            if output.get("media") == "LIVE" and output.get("origin") == "camera":
+                return output, "MJPEG"
+        if candidates:
+            return candidates[0], "MJPEG"
+        raise ValueError("No supported HLS or MJPEG output found")
+
+    def open_output(self, server: str, session_id: str, output_id: str,
+                    media_format: str = "M3U8") -> dict:
         response = requests.get(
             f"{server}/ses.api",
             params={
                 "cmd": "open",
                 "oid": session_id,
                 "output": output_id,
-                "format": "M3U8",
+                "format": media_format,
             },
             timeout=15,
         )

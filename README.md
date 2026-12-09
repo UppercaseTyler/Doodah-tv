@@ -24,7 +24,7 @@ live             unavailable
 upstream URL      offline HLS
 ```
 
-For live streams, Doodah resolves the current provider URL and redirects the IPTV bridge to it. Live media then flows from the provider through the bridge; Doodah does not permanently proxy the video.
+For HLS live streams, Doodah resolves the current provider URL and redirects the IPTV bridge to it. Live media then flows from the provider through the bridge. Ozolio cameras that offer only MJPEG are an on-demand conversion exception, described below.
 
 For YouTube master playlists, Doodah returns a small HLS master playlist with
 the highest-resolution H.264 rendition and its matching AAC audio group.
@@ -32,6 +32,40 @@ This handles both muxed and separate audio/video layouts without exposing all
 alternate qualities to the bridge. The bridge fetches the selected playlists
 and media directly from YouTube. If no compatible rendition is available,
 resolution fails and the normal offline fallback is used.
+
+### Ozolio MJPEG cameras
+
+Ozolio resolution prefers HLS. If a camera offers MJPEG but no HLS output,
+Doodah automatically starts one shared FFmpeg worker for that channel and serves
+its converted HLS through `/mjpeg/<number>/playlist.m3u8`. Existing Ozolio channel
+configuration works without additional fields. Still-image-only outputs remain
+unsupported and use the usual sleeping fallback.
+
+The software encoder retains source resolution (rounded down to even dimensions),
+outputs 10 fps H.264 with silent stereo AAC, and uses the `ultrafast` preset,
+CRF 28, and a 4 Mbps video rate-control ceiling (short bursts can exceed this).
+The source provides no audio. The conversion is lossy; this is not a direct copy.
+
+- One encoder and upstream MJPEG connection are shared by viewers of a channel.
+- The first viewer waits for an HLS segment, typically about four seconds in our
+  Beluga tests; startup times out after 12 seconds.
+- Playlist and segment requests keep the worker alive. After 30 seconds without
+  requests, cleanup stops the encoder and removes its files, normally within an
+  additional five seconds. A bridge that keeps fetching counts as an active viewer.
+- Ozolio session status is polled about every ten seconds while active. An expired
+  session, failed encoder, or playlist stalled for 12 seconds is discarded. The
+  next playlist/channel request resolves a fresh session. If that fails, the
+  request follows Doodah's sleeping fallback; uninterrupted client recovery is
+  dependent on the bridge/player following the refreshed playlist or redirect.
+- HLS retains a short rolling window, uses atomic playlist writes, and puts each
+  encoder run's segments in a separate namespace to avoid stale cached segments.
+
+MJPEG moves live media through Doodah and consumes CPU plus provider bandwidth
+only while the worker is active (including its shutdown grace period). Beluga's
+1080p source measured roughly 16 Mbps incoming, even though converted HLS was much
+smaller. Short Elrond tests of this encoding profile used about 24% of one CPU
+core; performance and bitrate depend on hardware and camera content. This path
+uses software encoding and does not require a host-specific hardware helper.
 
 ## Features
 
@@ -155,6 +189,8 @@ Doodah exposes resources including:
 /guide.xml
 /channel/<number>
 /offline/<channel>/<file>
+/mjpeg/<channel>/playlist.m3u8
+/mjpeg/<channel>/<generation>/<segment>.ts
 ```
 
 ## IPTV bridge

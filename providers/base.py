@@ -12,6 +12,8 @@ class ResolvedStream:
     guide_title: str
     guide_description: str
     hls_manifest: Optional[str] = None
+    media_format: str = "M3U8"
+    session_info_url: Optional[str] = None
 
 
 class Provider:
