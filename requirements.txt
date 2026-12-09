@@ -1,4 +1,5 @@
 pyyaml
-yt-dlp
+# Keep the YouTube extractor and its JavaScript challenge solver compatible.
+yt-dlp[default]==2026.12.6
 requests
 m3u8==6.0.0
