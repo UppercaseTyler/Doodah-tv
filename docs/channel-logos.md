@@ -32,3 +32,20 @@ These private channel entries use existing HTTPS artwork hosted by their operato
 | 119 | Explore Wolf & Bison Cams — Grasslands | [Image](https://yt3.googleusercontent.com/nk83tavYTKDZtqyMJvCcJ-GIGw6IWqTKI0-yAPoqesqDRIocAdGQS1Pm9pqLjGG_fcKZoeGubA=s900-c-k-c0x00ffffff-no-rj) |
 
 The NamibiaCam icon identifies the operator across 111–114. Guide descriptions retain the specific location and camera credits. All new channel icons were verified in generated XMLTV and M3U metadata; Plex display verification remains a deployment check. Missing values continue to use the existing Doodah default. An unreachable remote logo does not automatically fall back.
+
+## Pacific channel additions — December 17, 2026
+
+Existing operator-hosted HTTPS artwork; no new bundled image files.
+
+| Channel | Camera / artwork owner | HTTPS image |
+| --- | --- | --- |
+| 120 | Royal Albatross - New Zealand | [Image](https://yt3.googleusercontent.com/qPy0OzUrRaIw6AKjzZpgrWjfe1sESn3WemgepVP-pZG_FyEAoq0sUDqDxIDejELgedIxr_5A=s900-c-k-c0x00ffffff-no-rj) |
+| 121 | Hokkaido Birds and Squirrels | [Image](https://yt3.googleusercontent.com/Wd5pkwDoNsBKLFK7LtbkwMJfUu7zflU1cYP2rFsNdlgqqayegKkrkimOm4sZe0hXKebmrAd6Zg=s900-c-k-c0x00ffffff-no-rj) |
+| 122 | Watarrka Outback Waterhole | [Image](https://yt3.googleusercontent.com/6o8t09lk-iNwQg6kYsqk85Xxp5J3INNJFdItRBVs-ZBZulXBFAGaMmOS8HNZp2lUFRDNVoNCdg=s900-c-k-c0x00ffffff-no-rj) |
+| 123 | Orange Peregrine Falcons | [Image](https://yt3.googleusercontent.com/uzOhvTsy0zlfFRqjcXK-Cp8HsYZDj0cXYWyZJX97vIwawgbDvV5g02m3nU_cTMhYxFOQI9bQ1A=s900-c-k-c0x00ffffff-no-rj) |
+
+Royal Cam uses the existing Cornell Lab channel icon. Hokkaido, Watarrka, and FalconCam use their official YouTube channel artwork, inspected and downloaded successfully over HTTPS. All four feeds passed Doodah resolution, video-frame decoding, and separate AAC audio-segment retrieval. All four use local camera time zones in the guide.
+
+Watarrka uses its official channel `/live` URL because broadcasts restart every eight hours; the existing YouTube resolver successfully selected the current live broadcast. A viewer already watching during a broadcast restart may need to retune.
+
+Jigokudani snow monkeys are not configured: the official viewer uses an open/image/close JPEG session rather than an HLS or MJPEG stream, and its official YouTube channel has no active livestream. Supporting this camera requires an additional session-aware image adapter and video conversion; it cannot be added through configuration alone.
