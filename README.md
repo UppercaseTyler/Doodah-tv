@@ -8,6 +8,8 @@ Doodah resolves provider-specific stream URLs, generates an M3U playlist and XML
 
 Doodah is intentionally **not** a media server and does not play a local media library.
 
+Prefer a graphical editor? [Zookeeper](#zookeeper-desktop-editor) can discover cameras, preview programmes and edit your local configuration.
+
 ## How it works
 
 ```text
@@ -297,3 +299,79 @@ excluded from the GPL grant. See [artwork sources and notices](assets/logos/THIR
 External services, livestream content, and separately installed software such
 as Dispatcharr retain their respective licenses and terms; Doodah's license
 does not grant rights to that content or software.
+
+## Zookeeper desktop editor
+
+Zookeeper **v0.1.0** is an optional local editor for Doodah's YAML files. From the repository
+root on macOS, set up Python 3.12 and run:
+
+```sh
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r zookeeper/requirements.txt
+.venv/bin/python -m zookeeper
+```
+
+After setup you can also double-click `zookeeper/Zookeeper.command` on a Mac.
+The app opens `config.yaml` if present. Pass another path after `-m zookeeper`
+or use Open. New file starts with an empty lineup and a localhost server.
+Set the host to an address your bridge can reach before using it.
+
+1. Choose **Add / Discover** and paste a direct URL or a trusted public zoo page.
+   Recognized URLs select a source. Choose a source manually to override it.
+   Select the blank entry to resume automatic detection.
+2. Choose **Discover cameras** to scan static HTML for YouTube, Ozolio and HLS
+   references. Choose a candidate from the dropdown to populate the editor.
+   Switching candidates replaces the camera URL and Ozolio settings.
+   JavaScript-only players and nested pages can require a direct link.
+   Prefer stable provider links over temporary signed playlists.
+3. **Test & preview frame** uses Doodah's provider and FFmpeg to decode one
+   still. Check for slates and replay labels. This does not verify live status,
+   audio or downstream playback. The app uses system FFmpeg when available,
+   otherwise the imageio-ffmpeg binary. YouTube may require Deno on PATH.
+   The lineup automatically fetches visible remote logos once per open file
+   (12 seconds and 4 MB maximum per logo). Missing or failed thumbnails show
+   the giraffe in the editor only. Manual checks allow 15 seconds for discovery and logos
+   and 45 seconds for preview. Only test URLs you trust.
+4. Fill in Channel and Guide, then press OK to stage the edit. The Guide tab
+   previews the current and next three programmes from unsaved fields. Dayparts
+   uses the camera timezone and Simple uses America/New_York. The preview
+   updates each minute while visible and does not query Plex. Local logo
+   filenames refer to assets/logos in the Doodah checkout.
+5. **Review & save** shows a local diff that may contain private URLs.
+   Check formatting and comments before saving. Equivalent duplicate keys
+   can collapse to one. Existing files get a dated sibling backup before
+   replacement. Keep these files private. Restart Doodah separately and
+   refresh your bridge and guide as needed. Zookeeper never deploys changes.
+
+Run desktop tests separately with `.venv/bin/python -m unittest zookeeper.test_zookeeper`.
+The preview test serves a synthetic camera on loopback for the duration of the test.
+
+### Local macOS build
+
+After the desktop setup above, run these commands on a Mac:
+
+```sh
+.venv/bin/python -m pip install 'pyinstaller>=6.11,<7'
+zookeeper/mac/build.sh
+```
+
+Double-click `output/mac/0.1.0/Zookeeper.app`. Use Open to select a YAML file.
+If a config.yaml sits beside the app, it opens automatically. The build
+includes Python, Qt, FFmpeg, yt-dlp and the repository logos. It excludes
+your private YAML. Custom local logos added after the build require a rebuild
+to appear in this copy. YouTube may require a separate Deno installation.
+This is an ad hoc signed local build for the build Mac's architecture.
+It has no Apple notarization. Keep configs outside the generated app and
+build directories, which are replaced on rebuild.
+
+### Limitations and possible follow-ups
+
+- Use trusted files and pages. Visible logo URLs are fetched automatically.
+  Camera discovery does not run JavaScript. Browser-assisted discovery is a
+  possible future option for pages that build their players dynamically.
+- Saving can normalize formatting. Conflicting duplicate keys, ambiguous YAML
+  and files edited externally block saving. Open symlink targets directly.
+  New files need a filesystem that supports hard links. Keep private files
+  outside the checkout unless they use the ignored `config.yaml` name.
+- The local Mac build has been tested on Apple Silicon. Additional platform
+  testing, distribution signing and notarization remain future work.

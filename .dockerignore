@@ -4,10 +4,12 @@
 __pycache__
 *.pyc
 config.yaml
-config.yaml.backup-*
+*.yaml.backup-*
+*.yml.backup-*
 .env
 .env.*
 output
 threadfin
 dispatcharr
 *.log
+zookeeper/

@@ -1,0 +1,200 @@
+import os
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+from functools import partial
+from unittest.mock import patch
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from imageio_ffmpeg import get_ffmpeg_exe
+from PySide6.QtWidgets import QApplication
+from zookeeper.__main__ import Editor, Window, DEFAULT, apply_theme
+from zookeeper import config
+from zookeeper.discovery import parse_page, source_for
+
+
+class Tests(unittest.TestCase):
+    def test_discovery(self):
+        page = "https://example.org/cams"
+        items = parse_page(page, """
+        <h2>Otters</h2><iframe src="//www.youtube-nocookie.com/embed/abc"></iframe>
+        <iframe src="https://youtube.com/embed/abc"></iframe>
+        <iframe title="Giraffes" src="https://relay.ozolio.com/pub.api?cmd=embed&amp;oid=EMB_A"></iframe>
+        <script>let options = {object:"CID_B", file:"/a.m3u8?x=1&y=2"}</script>""")
+        self.assertEqual(len(items), 4)
+        self.assertEqual(items[0]["url"], "https://www.youtube.com/watch?v=abc")
+        self.assertEqual(items[1], dict(name="Giraffes", source="ozolio", url=page, object="EMB_A"))
+        self.assertIn("https://example.org/a.m3u8?x=1&y=2", [i["url"] for i in items])
+        self.assertEqual(source_for("https://notyoutube.com/"), "")
+
+    def test_camera_card_headings(self):
+        cards = "".join(
+            f'<div><iframe title="Ozolio Media Player" src="https://relay.ozolio.com/?oid=EMB_{i}"></iframe>'
+            f'<h3>{animal}</h3></div>'
+            for i, animal in enumerate(["Sea Lion", "Brown Bears", "Red Panda"])
+        )
+        items = parse_page("https://example.org/live", "<h1>Zoo</h1>" + cards)
+        self.assertEqual([item["name"] for item in items], ["Sea Lion", "Brown Bears", "Red Panda"])
+        page = '<h1>Giraffe Cam</h1><section><iframe title="Ozolio Media Player" src="https://relay.ozolio.com/?oid=EMB_A"></iframe></section>'
+        self.assertEqual(parse_page("https://example.org/", page)[0]["name"], "Giraffe Cam")
+
+    def test_backup(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "config.yaml"
+            old = (DEFAULT + "# keep\nextra: preserved\n").encode()
+            path.write_bytes(old)
+            data = config.load(old.decode())
+            data["server"]["port"] = 8000
+            config.save(path, old, config.render(data))
+            self.assertEqual(next(path.parent.glob("*.backup-*")).read_bytes(), old)
+            self.assertIn("# keep\nextra: preserved", path.read_text())
+            with self.assertRaises(ValueError):
+                config.save(path, old, DEFAULT)
+            with self.assertRaises(ValueError):
+                config.load(DEFAULT + "server: {}\n")
+
+    def test_duplicate_keys(self):
+        self.assertEqual(config.load(DEFAULT + "extra: a\nextra: a\n")["extra"], "a")
+        with self.assertRaises(ValueError):
+            config.load(DEFAULT + "extra: a\nextra: b\nextra: a\n")
+
+    def test_failed_save_preserves_original(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "camera.yaml"
+            config.save(path, None, DEFAULT)
+            old = path.read_bytes()
+            with patch("zookeeper.config.os.replace", side_effect=OSError("failed")):
+                with self.assertRaises(OSError):
+                    config.save(path, old, DEFAULT.replace("8090", "8091"))
+            self.assertEqual(path.read_bytes(), old)
+            self.assertEqual(len(list(path.parent.iterdir())), 2)
+            link = path.with_name("alias.yaml")
+            link.symlink_to(path)
+            with self.assertRaises(ValueError):
+                config.save(link, old, DEFAULT)
+            self.assertTrue(link.is_symlink())
+
+    def test_edit_preserves_untouched_fields(self):
+        app = QApplication.instance() or QApplication([])
+        data = config.load(Path("config.example.yaml").read_text())
+        channel = data["channels"][0]
+        del channel["enabled"]
+        channel.update(logo="", custom="keep", server="https://example.org", guide_description=" spaced ")
+        original = dict(channel)
+        editor = Editor(None, data, channel)
+        editor.fields["number"].setText("102")
+        editor.enabled.setChecked(False)
+        editor.apply()
+        self.assertEqual(editor.result(), 0)
+        editor.enabled.setChecked(True)
+        editor.fields["number"].setText("101")
+        editor.name.setText("New name")
+        editor.apply()
+        self.assertEqual(editor.result(), 1, editor.status.text())
+        self.assertEqual(config.load(config.render(data))["channels"][0], dict(original, name="New name"))
+
+    def test_guide_preview(self):
+        app = QApplication.instance() or QApplication([])
+        apply_theme(app)
+        data = config.load(Path("config.example.yaml").read_text())
+        channel = data["channels"][1]
+        editor = Editor(None, data, channel)
+        editor.tabs.setCurrentIndex(2)
+        editor.show()
+        app.processEvents()
+        preview = editor.guide_preview
+        self.assertTrue(preview.clock.isActive())
+        editor.fields["dayparts_name"].setText("Zoo & <Friends>")
+        editor.fields["dayparts_theme"].setCurrentText("bananas")
+        self.assertIn("banana", preview.toPlainText())
+        self.assertEqual(preview.toPlainText().count("Zoo & <Friends>"), 4)
+        editor.fields["timezone"].setCurrentText("Invalid/Place")
+        self.assertIn("valid camera timezone", preview.toPlainText())
+        editor.fields["timezone"].setCurrentText("Pacific/Auckland")
+        self.assertIn("Pacific/Auckland", preview.toPlainText())
+        editor.style.setCurrentText("simple")
+        self.assertIn("America/New_York", preview.toPlainText())
+        self.assertEqual(preview.toPlainText().count(channel["name"]), 4)
+        self.assertEqual(channel["dayparts_theme"], "standard")
+        editor.tabs.setCurrentIndex(0)
+        self.assertFalse(preview.clock.isActive())
+        editor.reject()
+
+    def test_lineup(self):
+        app = QApplication.instance() or QApplication([])
+        apply_theme(app)
+        window = Window(Path("config.example.yaml"))
+        window.search.setText("ozolio")
+        self.assertEqual(window.list.count(), 1)
+        from PySide6.QtCore import Qt
+        self.assertEqual(window.list.item(0).data(Qt.UserRole), 1)
+        window.search.setText("disabled")
+        self.assertEqual(window.list.count(), 2)
+        logos = window.lineup
+        self.assertTrue(logos.logo("oakland-zoo.png")[1])
+        self.assertFalse(logos.logo("melbourne-zoo.png")[1])
+        self.assertIs(logos.logo("missing.png"), logos.fallback)
+
+    def test_editor(self):
+        app = QApplication.instance() or QApplication([])
+        apply_theme(app)
+        window = Window(Path("config.example.yaml"))
+        data = config.load(window.text)
+        channel = {}
+        data["channels"].append(channel)
+        editor = Editor(window, data, channel)
+        editor.changed("https://youtu.be/example")
+        self.assertEqual(editor.source.currentText(), "youtube")
+        editor.source.setCurrentText("hls")
+        editor.choose_source()
+        editor.changed("https://youtube.com/watch?v=abc")
+        self.assertEqual(editor.source.currentText(), "hls")
+
+        def wait():
+            end = time.monotonic() + 25
+            while editor.job and time.monotonic() < end:
+                app.processEvents()
+                time.sleep(.02)
+            self.assertIsNone(editor.job)
+
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            (base / "index.html").write_text('<iframe title="First" src="first.m3u8"></iframe>'
+                                             '<video title="Second" src="second.m3u8"></video>')
+            subprocess.run([get_ffmpeg_exe(), "-loglevel", "error", "-f", "lavfi",
+                            "-i", "color=c=red:s=320x180:r=10", "-t", "2", "-c:v", "libx264",
+                            "-f", "hls", "second.m3u8"], cwd=base, timeout=10, check=True)
+            with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=folder)) as server:
+                threading.Thread(target=server.serve_forever, daemon=True).start()
+                try:
+                    url = f"http://127.0.0.1:{server.server_port}/"
+                    (base / "logo.png").write_bytes(Path("assets/logos/oakland-zoo.png").read_bytes())
+                    logos = window.lineup
+                    logos.logo(url + "logo.png")
+                    logos.logo(url + "logo.png")
+                    self.assertEqual(len(logos.pending), 1)
+                    editor.url.setText(url)
+                    editor.discover()
+                    wait()
+                    self.assertTrue(logos.logo(url + "logo.png")[1])
+                    self.assertEqual(editor.cameras.count(), 3, editor.status.text())
+                    editor.select(1)
+                    editor.select(2)
+                    editor.test()
+                    wait()
+                    self.assertFalse(editor.frame.pixmap().isNull(), editor.status.text())
+                    editor.apply()
+                    self.assertEqual(editor.result(), 1, editor.status.text())
+                    self.assertEqual(channel["name"], "Second")
+                    self.assertEqual(channel["number"], 103)
+                    channel["number"] = 101
+                    with self.assertRaises(ValueError):
+                        config.validate(data)
+                finally:
+                    editor.stop()
+                    server.shutdown()

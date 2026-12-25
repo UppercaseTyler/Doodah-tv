@@ -193,9 +193,9 @@ Changing guide metadata does not change the video stream.
 
 `simple` is the current/default guide behavior and generates repeating one-hour programme blocks.
 
-### Dayparts — planned
+### Dayparts
 
-Dayparts will generate larger programme blocks based on the local time of the camera:
+Dayparts generate larger programme blocks based on the local time of the camera:
 
 ```text
 07:00–11:00  Morning
@@ -206,11 +206,11 @@ Dayparts will generate larger programme blocks based on the local time of the ca
 22:00–07:00  Overnight
 ```
 
-Dayparts are intended to use a per-channel timezone, falling back to the global default timezone.
+Dayparts use the camera’s IANA timezone, defaulting to `America/New_York`.
 
-A separate `dayparts_name` will allow natural guide titles such as `Morning at Oakland Zoo` without requiring the IPTV channel name itself to use that wording.
+A separate `dayparts_name` allows natural guide titles such as `Morning at Oakland Zoo` without requiring the IPTV channel name itself to use that wording.
 
-Dayparts should be implemented as a separate guide generator rather than adding time-of-day conditionals throughout Simple.
+The Simple and Dayparts generators in `guide.py` also supply Zookeeper’s local preview.
 
 ### Custom — planned
 
@@ -250,6 +250,12 @@ The health engine should not introduce a permanent live-media proxy.
 
 Channel configuration should remain readable without requiring a UI.
 
+Zookeeper is an optional desktop client for local YAML files. It stages edits,
+previews the proposed diff and writes a backup before replacing the file.
+It runs outside the Doodah service. Discovery reads static page references.
+An on-demand worker resolves the chosen candidate through the same providers
+as Doodah and decodes a single frame. Saving never reloads the running server.
+
 ```yaml
 channels:
   - name: Oakland Zoo Giraffes
@@ -285,7 +291,7 @@ Additional feature-specific fields follow the core channel identity and source f
 
 The fields are ordered from user-facing identity to implementation details. This improves readability and keeps configuration files consistent across installations.
 
-Field names should favor explicit meaning over brevity. Configuration should remain understandable to someone inspecting or debugging the repository directly, even if a future UI hides those implementation details.
+Field names should favor explicit meaning over brevity. Configuration should remain understandable to someone inspecting or debugging the repository directly, even when using Zookeeper to edit it.
 
 ## Non-goals
 

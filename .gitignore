@@ -21,7 +21,8 @@ test_ozolio.py
 
 # Local configuration and deployment backups
 config.yaml
-config.yaml.backup-*
+*.yaml.backup-*
+*.yml.backup-*
 .env
 .env.*
 !.env.example

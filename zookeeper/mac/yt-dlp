@@ -1,0 +1,2 @@
+#!/bin/sh
+exec "$ZOOKEEPER_EXECUTABLE" --extract "$@"
