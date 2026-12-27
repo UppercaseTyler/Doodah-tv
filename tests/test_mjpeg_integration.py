@@ -88,7 +88,12 @@ class MJPEGIntegrationTests(unittest.TestCase):
                     self.assertEqual(requests.get(base + segments[-1], timeout=5).status_code, 404)
                     # No viewer requests: terminate encoder and delete its generation.
                     deadline = time.monotonic() + 7
-                    while second_worker.process.poll() is None and time.monotonic() < deadline:
+                    # The reaper waits for FFmpeg before deleting its files.
+                    # An exited process alone does not mean both steps finished.
+                    while time.monotonic() < deadline:
+                        if (second_worker.process.poll() is not None
+                                and not second_worker.playlist_path.parent.exists()):
+                            break
                         time.sleep(.1)
                     self.assertIsNotNone(second_worker.process.poll())
                     self.assertFalse(second_worker.playlist_path.parent.exists())
