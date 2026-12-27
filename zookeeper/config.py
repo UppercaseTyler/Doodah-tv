@@ -60,12 +60,19 @@ def validate(data):
     server = data["server"]
     if not server.get("host") or not server.get("bind") or not 1 <= int(server["port"]) <= 65535:
         raise ValueError("Enter a bind address, host and port (1–65535).")
+    if not isinstance(server.get("automatic_recovery", False), bool):
+        raise ValueError("Set server.automatic_recovery to true or false without quotes.")
     seen = set()
     for c in data["channels"]:
-        number = int(c["number"])
-        if number < 1 or number in seen:
+        number = c.get("number")
+        if (not isinstance(number, int) or isinstance(number, bool)
+                or not 1 <= number < 10**18):
+            raise ValueError("Use a positive, unquoted channel number of up to 18 digits.")
+        if number in seen:
             raise ValueError(f"Channel number {number} must be positive and unique.")
         seen.add(number)
+        if not isinstance(c.get("enabled", True), bool):
+            raise ValueError(f"Set enabled for channel {number} to true or false without quotes.")
         if not c.get("name") or c.get("source") not in ("youtube", "ozolio", "hls") or not web_url(c.get("url", "")):
             raise ValueError(f"Check the name, source and HTTP(S) URL for channel {number}.")
         if c.get("server") and not web_url(c["server"]):

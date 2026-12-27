@@ -71,6 +71,14 @@ class Editor(QDialog):
             self.section("Server")
             for key in ("bind", "host", "port"):
                 self.field(key, key.title())
+            self.automatic_recovery = QCheckBox("Automatic recovery")
+            self.automatic_recovery.setChecked(self.record.get("automatic_recovery") is True)
+            self.form.addRow(self.automatic_recovery)
+            hint = QLabel("While the Sleeping Giraffe is playing, Doodah periodically checks "
+                          "the camera. When it returns, your IPTV bridge must reconnect "
+                          "to resume live video.")
+            hint.setWordWrap(True)
+            self.form.addRow(hint)
         else:
             self.setWindowTitle("Edit channel" if channel else "Add channel")
             self.section("Camera")
@@ -299,7 +307,7 @@ class Editor(QDialog):
                 self.status.setText("Enter a channel name.")
                 return
             # Retry a failed validation from the original, including hidden fields.
-            for key in [*self.fields, "enabled"]:
+            for key in [*self.fields, "enabled", "automatic_recovery"]:
                 if self.record.get(key) == self.original_record.get(key) and (key in self.record) == (key in self.original_record):
                     continue
                 if key in self.original_record:
@@ -325,6 +333,10 @@ class Editor(QDialog):
             if hasattr(self, "enabled") and (self.new_channel or "enabled" in self.original_record
                                              or not self.enabled.isChecked()):
                 self.record["enabled"] = self.enabled.isChecked()
+            if hasattr(self, "automatic_recovery"):
+                checked = self.automatic_recovery.isChecked()
+                if checked != (self.original_record.get("automatic_recovery") is True):
+                    self.record["automatic_recovery"] = checked
             config.validate(self.data)
             config.render(self.data)
         except Exception as exc:

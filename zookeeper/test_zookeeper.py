@@ -63,6 +63,51 @@ class Tests(unittest.TestCase):
         with self.assertRaises(ValueError):
             config.load(DEFAULT + "extra: a\nextra: b\nextra: a\n")
 
+    def test_server_recovery_opt_in(self):
+        app = QApplication.instance() or QApplication([])
+        data = config.load(DEFAULT)
+        editor = Editor(None, data)
+        self.assertFalse(editor.automatic_recovery.isChecked())
+        editor.automatic_recovery.setChecked(True)
+        editor.fields["port"].setText("0")
+        editor.apply()
+        self.assertEqual(editor.result(), 0)
+        editor.automatic_recovery.setChecked(False)
+        editor.fields["port"].setText("8091")
+        editor.apply()
+        self.assertEqual(editor.result(), 1, editor.status.text())
+        self.assertNotIn("automatic_recovery", data["server"])
+        for initial, choice in [(False, True), (True, False), (False, False)]:
+            editor = Editor(None, data)
+            self.assertEqual(editor.automatic_recovery.isChecked(), initial)
+            editor.automatic_recovery.setChecked(choice)
+            editor.apply()
+            self.assertEqual(editor.result(), 1, editor.status.text())
+            data = config.load(config.render(data))
+            self.assertIs(data["server"]["automatic_recovery"], choice)
+
+    def test_recovery_requires_yaml_boolean(self):
+        for value in ('"false"', '1', 'null'):
+            text = DEFAULT.replace("  port:", f"  automatic_recovery: {value}\n  port:")
+            with self.assertRaisesRegex(ValueError, "automatic_recovery"):
+                config.validate(config.load(text))
+
+    def test_lineup_requires_routable_numbers_and_boolean_enabled(self):
+        data = config.load(Path("config.example.yaml").read_text())
+        channel = data["channels"][0]
+        del channel["enabled"]
+        channel["number"] = 10**18 - 1
+        config.validate(data)
+        for number in ("101", True, 1.5, None, 0, -1, 10**18):
+            channel["number"] = number
+            with self.subTest(number=number), self.assertRaisesRegex(ValueError, "channel number"):
+                config.validate(data)
+        channel["number"] = 101
+        for enabled in ("false", 1, None):
+            channel["enabled"] = enabled
+            with self.subTest(enabled=enabled), self.assertRaisesRegex(ValueError, "enabled"):
+                config.validate(data)
+
     def test_failed_save_preserves_original(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "camera.yaml"
