@@ -8,6 +8,7 @@ import subprocess
 import threading
 import time
 from uuid import uuid4
+from weakref import WeakValueDictionary
 
 import requests
 
@@ -23,6 +24,7 @@ class MJPEGWorker:
     last_request: float
     session_info_url: str | None = None
     last_session_check: float = 0
+    channel: dict | None = None
 
 
 class MJPEGManager:
@@ -34,7 +36,8 @@ class MJPEGManager:
         self.stale_timeout = stale_timeout
         self.reap_interval = reap_interval
         self._workers = {}
-        self._locks = {}
+        self._locks = WeakValueDictionary()
+        self._warming = set()
         self._guard = threading.Lock()
         self._shutdown = threading.Event()
         self._reaper = None
@@ -51,21 +54,55 @@ class MJPEGManager:
         except FileNotFoundError:
             return False
 
-    def existing_playlist(self, number):
+    def existing_playlist(self, number, channel=None):
         with self._channel_lock(number):
             worker = self._workers.get(number)
-            if worker and self._healthy(worker):
+            if (worker and self._healthy(worker)
+                    and (channel is None or worker.channel is None or worker.channel == channel)):
+                with self._guard:
+                    self._warming.discard(number)
                 worker.last_request = time.monotonic()
                 return worker.playlist_path
             if worker:
                 self._stop_locked(number)
             return None
 
-    def get_or_start(self, number, source_url, session_info_url=None):
+    def recovery_sample(self, number, stream, previous, current, limit, channel=None):
+        """Sample one shared encoder. Return None if all warm-up slots are busy."""
+        with self._channel_lock(number):
+            # A config change may have retired the outage while we waited for
+            # this lock. Never start a stale encoder after that retirement.
+            if not current():
+                return None
+            if previous is None:
+                # Never reuse a session left from an older fallback generation.
+                self._stop_locked(number)
+                with self._guard:
+                    if len(self._warming) >= limit:
+                        return None
+                    self._warming.add(number)
+            try:
+                if previous is None:
+                    self.get_or_start(number, stream.url, stream.session_info_url, channel)
+                worker = self._workers.get(number)
+                if (not worker or not self._healthy(worker)
+                        or (previous and previous[0] != worker.generation)):
+                    raise RuntimeError("MJPEG recovery session expired")
+                lines = worker.playlist_path.read_text().splitlines()
+                tail = next(line for line in reversed(lines) if line.endswith(".ts"))
+                if not self.segment_content(number, worker.generation, tail):
+                    raise ValueError("Empty MJPEG segment")
+                return worker.generation, tail
+            except Exception:
+                if number in self._warming:
+                    self._stop_locked(number)
+                raise
+
+    def get_or_start(self, number, source_url, session_info_url=None, channel=None):
         with self._channel_lock(number):
             if self._shutdown.is_set():
                 raise RuntimeError("MJPEG manager is shutting down")
-            existing = self.existing_playlist(number)
+            existing = self.existing_playlist(number, channel)
             if existing:
                 return existing
             # A new directory prevents clients confusing old and new segment names.
@@ -85,7 +122,7 @@ class MJPEGManager:
                 shutil.rmtree(directory, ignore_errors=True)
                 raise
             worker = MJPEGWorker(process, playlist, generation, time.monotonic(),
-                                 session_info_url, time.monotonic())
+                                 session_info_url, time.monotonic(), channel)
             with self._guard:
                 self._workers[number] = worker
             try:
@@ -193,6 +230,7 @@ class MJPEGManager:
 
     def _stop_locked(self, number):
         with self._guard:
+            self._warming.discard(number)
             worker = self._workers.pop(number, None)
         if not worker:
             return

@@ -72,11 +72,23 @@ video.m3u8
 
 
 class ProviderAndServerTests(unittest.TestCase):
-    @patch("providers.youtube.requests.get")
+    @patch("providers.youtube.read_manifest", return_value=(MASTER, URL))
+    @patch("providers.youtube.subprocess.run", return_value=Mock(stdout=URL))
+    def test_single_extraction_prefers_muxed_with_video_fallback(self, run, get):
+        implicit = CHANNEL.copy()
+        del implicit["enabled"]
+        stream = YouTubeProvider().resolve(implicit)
+        self.assertTrue(stream.enabled)
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0][4],
+                         "best[protocol^=m3u8]/bestvideo[protocol^=m3u8]")
+        self.assertIn("audio/high.m3u8", stream.hls_manifest)
+
+    @patch("providers.youtube.read_manifest")
     @patch("providers.youtube.subprocess.run")
     def test_demuxed_selector_fallback_keeps_audio(self, run, get):
         run.side_effect = [Mock(stdout="NA\n"), Mock(stdout=URL + "\n")]
-        get.return_value = Mock(text=MASTER, url=URL)
+        get.return_value = (MASTER, URL)
         stream = YouTubeProvider().resolve(CHANNEL)
         self.assertEqual(len(m3u8.loads(stream.hls_manifest).media), 1)
         self.assertEqual(run.call_args_list[1].args[0][4],
@@ -131,12 +143,12 @@ class ProviderAndServerTests(unittest.TestCase):
                                "server": {"host": "192.0.2.1", "port": 8090}}
         server.PROVIDERS["youtube"] = Mock()
         server.PROVIDERS["youtube"].resolve.side_effect = RuntimeError("Private video")
-        offline.get_or_start.return_value = Path("output/offline/103/playlist.m3u8")
+        offline.get_or_start.return_value = Path("output/offline/103/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/playlist.m3u8")
         handler = self.handler()
         handler.serve_channel("/channel/103")
         handler.send_response.assert_called_once_with(302)
         handler.send_header.assert_any_call(
-            "Location", "http://192.0.2.1:8090/offline/103/playlist.m3u8")
+            "Location", "http://192.0.2.1:8090/offline/103/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/playlist.m3u8")
 
 
 if __name__ == "__main__":

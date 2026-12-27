@@ -30,7 +30,7 @@ class OzolioProvider(Provider):
         return ResolvedStream(
             name=channel["name"],
             number=channel["number"],
-            enabled=channel["enabled"],
+            enabled=channel.get("enabled", True),
             source=channel["source"],
             url=stream_url,
             media_format=media_format,

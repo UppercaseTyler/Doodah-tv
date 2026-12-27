@@ -5,6 +5,7 @@ import m3u8
 import requests
 
 from providers.base import Provider, ResolvedStream
+from providers.recovery import read_manifest
 
 
 def select_hls_rendition(content: str, manifest_url: str) -> Optional[str]:
@@ -69,7 +70,7 @@ def select_hls_rendition(content: str, manifest_url: str) -> Optional[str]:
 class YouTubeProvider(Provider):
     def resolve(self, channel: dict) -> ResolvedStream:
         selectors = [
-            "best[protocol^=m3u8]",
+            "best[protocol^=m3u8]/bestvideo[protocol^=m3u8]",
             "bestvideo[protocol^=m3u8]",
         ]
 
@@ -91,20 +92,22 @@ class YouTubeProvider(Provider):
                     capture_output=True,
                     text=True,
                     check=True,
+                    timeout=25,
                 )
+            except subprocess.TimeoutExpired as error:
+                raise RuntimeError("YouTube extraction timed out") from error
             except subprocess.CalledProcessError as error:
                 detail = error.stderr.strip() or str(error)
                 errors.append(f"{selector}: {detail}")
-                continue
+                break
 
             output_lines = result.stdout.strip().splitlines()
             stream_url = output_lines[-1] if output_lines else ""
 
             if stream_url and stream_url != "NA":
                 try:
-                    response = requests.get(stream_url, timeout=15)
-                    response.raise_for_status()
-                    manifest = select_hls_rendition(response.text, response.url)
+                    content, final_url = read_manifest(stream_url)
+                    manifest = select_hls_rendition(content, final_url)
                 except (requests.RequestException, ValueError) as error:
                     errors.append(f"{selector}: {error}")
                     continue
@@ -112,7 +115,7 @@ class YouTubeProvider(Provider):
                 return ResolvedStream(
                     name=channel["name"],
                     number=channel["number"],
-                    enabled=channel["enabled"],
+                    enabled=channel.get("enabled", True),
                     source=channel["source"],
                     url=stream_url,
                     guide_title=channel.get("guide_title", channel["name"]),

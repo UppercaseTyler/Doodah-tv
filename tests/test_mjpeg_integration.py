@@ -92,6 +92,25 @@ class MJPEGIntegrationTests(unittest.TestCase):
                         time.sleep(.1)
                     self.assertIsNotNone(second_worker.process.poll())
                     self.assertFalse(second_worker.playlist_path.parent.exists())
+                    # Recover using the real encoder. The next tune must claim
+                    # that same advancing session without resolving a fourth URL.
+                    manager.idle_timeout = 30
+                    stream = provider.resolve.return_value
+                    sample = manager.recovery_sample(207, stream, None, lambda: True, 2)
+                    recovering = manager._workers[207]
+                    self.assertIn(207, manager._warming)
+                    for _ in range(2):
+                        time.sleep(5)
+                        new = manager.recovery_sample(207, stream, sample, lambda: True, 2)
+                        self.assertEqual(new[0], sample[0])
+                        self.assertNotEqual(new[1], sample[1])
+                        sample = new
+                    provider.resolve.reset_mock()
+                    result = requests.get(base + "/channel/207", timeout=5)
+                    self.assertIn(recovering.generation, result.text)
+                    self.assertIs(manager._workers[207], recovering)
+                    self.assertFalse(manager._warming)
+                    provider.resolve.assert_not_called()
                 finally:
                     manager.stop_all()
                     api.shutdown()

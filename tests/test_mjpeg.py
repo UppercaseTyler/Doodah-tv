@@ -41,7 +41,10 @@ class OzolioFormatTests(unittest.TestCase):
         with patch.object(p, "resolve_object_id", return_value="CID_TEST"), \
              patch.object(p, "initialize_session", return_value={"session": {"id": "SID_TEST"}, "outputs": [output("MJPEG;")]}), \
              patch.object(p, "open_output", return_value={"output": {"source": "https://relay.example/mjpeg?session=1"}}) as opened:
-            stream = p.resolve(CHANNEL)
+            implicit = CHANNEL.copy()
+            del implicit["enabled"]
+            stream = p.resolve(implicit)
+        self.assertTrue(stream.enabled)
         self.assertEqual(stream.media_format, "MJPEG")
         self.assertEqual(stream.number, 207)
         opened.assert_called_once_with(p.DEFAULT_SERVER, "SID_TEST", "1", "MJPEG")
@@ -84,6 +87,40 @@ class ManagerTests(unittest.TestCase):
         self.manager.reap_idle()
         self.assertFalse(paths[0].exists())
         self.processes[0].terminate.assert_called_once()
+
+    def test_recovery_cannot_start_retired_camera_or_accumulate_encoders(self):
+        m = self.manager
+        stream = Mock(url="https://camera.example/live", session_info_url=None)
+        self.assertIsNone(m.recovery_sample(207, stream, None, lambda: False, 2))
+        self.assertFalse(self.processes)
+        first = m.recovery_sample(207, stream, None, lambda: True, 2)
+        self.assertEqual(first, m.recovery_sample(207, stream, first, lambda: True, 2))
+        m.recovery_sample(208, stream, None, lambda: True, 2)
+        self.assertIsNone(m.recovery_sample(209, stream, None, lambda: True, 2))
+        self.assertEqual(len(self.processes), 2)
+        self.assertEqual(m.existing_playlist(207).parent.name, first[0])
+        self.assertIsNotNone(m.recovery_sample(209, stream, None, lambda: True, 2))
+        self.assertEqual(m._warming, {208, 209})
+        m.stop(208)
+        self.assertEqual(m._warming, {209})
+
+    def test_recovered_worker_cannot_be_claimed_by_a_replacement_camera(self):
+        stream = Mock(url="https://camera.example/live", session_info_url=None)
+        self.manager.recovery_sample(207, stream, None, lambda: True, 2, CHANNEL)
+        changed = dict(CHANNEL, url="https://camera.example/another")
+        self.assertIsNone(self.manager.existing_playlist(207, changed))
+        self.assertFalse(self.manager._workers)
+        self.assertFalse(self.manager._warming)
+
+    def test_recovery_rejects_missing_segment_and_releases_slot(self):
+        stream = Mock(url="https://camera.example/live", session_info_url=None)
+        first = self.manager.recovery_sample(207, stream, None, lambda: True, 1)
+        worker = self.manager._workers[207]
+        (worker.playlist_path.parent / first[1]).unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.manager.recovery_sample(207, stream, first, lambda: True, 1)
+        self.assertFalse(self.manager._warming)
+        self.assertFalse(self.manager._workers)
 
     def test_dead_and_stale_workers_are_replaced_with_new_segment_namespace(self):
         first = self.manager.get_or_start(207, "https://camera.example/old")
@@ -176,10 +213,10 @@ class MJPEGRouteTests(unittest.TestCase):
     def test_worker_failure_uses_existing_sleeping_fallback(self, providers, offline, manager, config, log):
         manager.existing_playlist.return_value = None
         providers["ozolio"].resolve.side_effect = RuntimeError("Source offline")
-        offline.get_or_start.return_value = Path("output/offline/207/playlist.m3u8")
+        offline.get_or_start.return_value = Path("output/offline/207/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/playlist.m3u8")
         h = self.handler()
         h.serve_mjpeg_file("/mjpeg/207/playlist.m3u8")
-        h.send_header.assert_any_call("Location", "http://192.0.2.1:8090/offline/207/playlist.m3u8")
+        h.send_header.assert_any_call("Location", "http://192.0.2.1:8090/offline/207/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/playlist.m3u8")
 
     @patch("server.MJPEG_MANAGER")
     def test_invalid_segment_routes_are_rejected_without_touching_worker(self, manager):

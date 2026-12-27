@@ -1,148 +1,228 @@
-from dataclasses import dataclass
+"""On-demand Sleeping Giraffe media, independent of provider recovery checks."""
+
+from dataclasses import dataclass, field
+import logging
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import threading
 import time
+from uuid import uuid4
+
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
 class OfflineWorker:
-    channel_number: int
     process: subprocess.Popen
     playlist_path: Path
-    log_file: object
+    last_request: float
+
+    @property
+    def generation(self):
+        return self.playlist_path.parent.name
+
+
+@dataclass
+class OfflineChannel:
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    worker: OfflineWorker | None = None
+    # Finished playlists and their segments remain readable for a fixed grace period.
+    tails: dict[str, float] = field(default_factory=dict)
 
 
 class OfflineManager:
-    def __init__(
-        self,
-        source_path: Path = Path("assets/offline/offline.mp4"),
-        output_root: Path = Path("output/offline"),
-    ) -> None:
-        self.source_path = source_path
-        self.output_root = output_root
-        self._workers: dict[int, OfflineWorker] = {}
-        self._lock = threading.Lock()
-       
-    def get_or_start(self, channel_number: int) -> Path:
-        with self._lock:
-            worker = self._workers.get(channel_number)
+    def __init__(self, source_path=Path("assets/offline/offline.mp4"),
+                 output_root=Path("output/offline"), idle_timeout=30,
+                 startup_timeout=15, reap_interval=5, tail_timeout=30,
+                 ffmpeg="ffmpeg"):
+        self.source_path = Path(source_path)
+        self.output_root = Path(output_root)
+        self.idle_timeout = idle_timeout
+        self.startup_timeout = startup_timeout
+        self.reap_interval = reap_interval
+        self.tail_timeout = tail_timeout
+        self.ffmpeg = ffmpeg
+        self._channels = {}
+        self._guard = threading.Lock()
+        self._shutdown = threading.Event()
+        self._reaper = None
 
-            if worker and worker.process.poll() is None:
-                return worker.playlist_path
+    def _channel(self, number):
+        with self._guard:
+            return self._channels.get(number)
 
-            return self._start_worker(channel_number)
-    
-    def _start_worker(self, channel_number: int) -> Path:
-        channel_dir = self.output_root / str(channel_number)
-        channel_dir.mkdir(parents=True, exist_ok=True)
+    def _live(self, worker):
+        return (worker is not None and worker.process.poll() is None
+                and time.monotonic() - worker.last_request < self.idle_timeout
+                and not self._shutdown.is_set())
 
-        playlist_path = channel_dir / "playlist.m3u8"
-        segment_pattern = channel_dir / "segment_%03d.ts"
-        log_path = channel_dir / "ffmpeg.log"
-        log_file = open(log_path, "ab")
-        playlist_path.unlink(missing_ok=True)
+    def get_or_start(self, number) -> Path:
+        with self._guard:
+            if self._shutdown.is_set():
+                raise RuntimeError("Offline manager is shutting down")
+            channel = self._channels.setdefault(number, OfflineChannel())
+            if self._reaper is None:
+                self._reaper = threading.Thread(target=self._reap_loop,
+                                                name="offline-cleanup", daemon=True)
+                self._reaper.start()
 
-        for segment_path in channel_dir.glob("segment_*.ts"):
-            segment_path.unlink()
+        with channel.lock:
+            if self._shutdown.is_set():
+                raise RuntimeError("Offline manager is shutting down")
+            if self._live(channel.worker):
+                channel.worker.last_request = time.monotonic()
+                return channel.worker.playlist_path
 
-        cmd = self._build_ffmpeg_command(
-            segment_pattern,
-            playlist_path,
-        )
-
-        process = subprocess.Popen(
-            cmd,
-            stdout=log_file,
-            stderr=subprocess.STDOUT,
-        )
-        
-        worker = OfflineWorker(
-            channel_number=channel_number,
-            process=process,
-            playlist_path=playlist_path,
-            log_file=log_file,
-        )
-
-        self._workers[channel_number] = worker
-
-        for _ in range(150):
-            if playlist_path.exists() and playlist_path.stat().st_size > 0:
-                return playlist_path
-
-            if process.poll() is not None:
-                self._workers.pop(channel_number, None)
-                log_file.close()
-                raise RuntimeError(
-                    f"Offline FFmpeg exited before creating a playlist "
-                    f"for channel {channel_number}"
-                )
-
-            time.sleep(0.1)
-
-        process.terminate()
-        self._workers.pop(channel_number, None)
-        log_file.close()
-
-        raise TimeoutError(
-            f"Timed out waiting for offline playlist "
-            f"for channel {channel_number}"
-        )
-    
-    def _build_ffmpeg_command(
-        self,
-        segment_pattern: Path,
-        playlist_path: Path,
-    ) -> list[str]:
-        return [
-            "ffmpeg",
-            "-hide_banner",
-            "-loglevel",
-            "warning",
-            "-re",
-            "-stream_loop",
-            "-1",
-            "-i",
-            str(self.source_path),
-            "-map",
-            "0:v:0",
-            "-c:v",
-            "copy",
-            "-f",
-            "hls",
-            "-hls_time",
-            "2",
-            "-hls_list_size",
-            "6",
-            "-hls_flags",
-            "delete_segments+omit_endlist+independent_segments",
-            "-hls_segment_filename",
-            str(segment_pattern),
-            str(playlist_path),
-        ]
-    
-    def stop(self, channel_number: int) -> None:
-        with self._lock:
-            worker = self._workers.pop(channel_number, None)
-
-        if worker is None:
-            return
-
-        if worker.process.poll() is None:
-            worker.process.terminate()
-
+            self._discard_worker(channel)
+            root = self.output_root / str(number)
+            # Remove abandoned generations after a crash, preserving draining viewers.
+            if not channel.tails and root.exists():
+                for path in root.iterdir():
+                    if re.fullmatch(r"[a-f0-9]{32}", path.name):
+                        shutil.rmtree(path, ignore_errors=True)
+            directory = root / uuid4().hex
+            directory.mkdir(parents=True)
+            playlist = directory / "playlist.m3u8"
             try:
-                worker.process.wait(timeout=5)
+                process = subprocess.Popen(
+                    self._command(playlist), stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                channel.worker = OfflineWorker(process, playlist, time.monotonic())
+                deadline = time.monotonic() + self.startup_timeout
+                while time.monotonic() < deadline:
+                    if self._shutdown.is_set():
+                        raise RuntimeError("Offline manager is shutting down")
+                    if process.poll() is not None:
+                        raise RuntimeError(f"Offline FFmpeg exited for channel {number}")
+                    if playlist.exists() and b"#EXTINF:" in playlist.read_bytes():
+                        channel.worker.last_request = time.monotonic()
+                        return playlist
+                    self._shutdown.wait(0.1)
+                raise TimeoutError(f"Timed out waiting for offline channel {number}")
+            except Exception:
+                if channel.worker:
+                    self._discard_worker(channel)
+                else:
+                    shutil.rmtree(directory, ignore_errors=True)
+                raise
+
+    def _command(self, playlist):
+        return [
+            self.ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin",
+            "-re", "-stream_loop", "-1", "-i", str(self.source_path),
+            "-map", "0:v:0", "-map", "0:a:0", "-c", "copy",
+            "-f", "hls", "-hls_time", "2", "-hls_list_size", "6",
+            "-hls_flags", "delete_segments+omit_endlist+independent_segments+temp_file",
+            "-hls_segment_filename", str(playlist.parent / "segment_%06d.ts"),
+            str(playlist),
+        ]
+
+    def active(self, number, generation):
+        channel = self._channel(number)
+        if channel is None:
+            return False
+        with channel.lock:
+            return self._live(channel.worker) and channel.worker.generation == generation
+
+    def playlist_content(self, number, generation):
+        return self._read(number, generation, "playlist.m3u8")
+
+    def segment_content(self, number, generation, filename):
+        if not re.fullmatch(r"segment_[0-9]+\.ts", filename):
+            raise FileNotFoundError("Invalid offline segment")
+        return self._read(number, generation, filename)
+
+    def _read(self, number, generation, filename):
+        channel = self._channel(number)
+        if channel is None:
+            raise FileNotFoundError("Unknown offline channel")
+        with channel.lock:
+            if self._live(channel.worker) and channel.worker.generation == generation:
+                content = (channel.worker.playlist_path.parent / filename).read_bytes()
+                channel.worker.last_request = time.monotonic()
+                return content
+            if generation in channel.tails and time.monotonic() < channel.tails[generation]:
+                content = (self.output_root / str(number) / generation / filename).read_bytes()
+                if filename == "playlist.m3u8" and b"#EXT-X-ENDLIST" not in content:
+                    content = content.rstrip() + b"\n#EXT-X-ENDLIST\n"
+                return content
+            raise FileNotFoundError("Expired offline generation")
+
+    def finish(self, number, generation):
+        """End exactly this generation. Never terminate a newer fallback."""
+        channel = self._channel(number)
+        if channel is None:
+            return False
+        with channel.lock:
+            if not self._live(channel.worker) or channel.worker.generation != generation:
+                return False
+            self._terminate(channel.worker.process)
+            channel.worker = None
+            channel.tails[generation] = time.monotonic() + self.tail_timeout
+            return True
+
+    @staticmethod
+    def _terminate(process):
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=3)
             except subprocess.TimeoutExpired:
-                worker.process.kill()
-                worker.process.wait()
+                process.kill()
+                process.wait(timeout=3)
 
-        worker.log_file.close()
+    def _discard_worker(self, channel):
+        if channel.worker:
+            self._terminate(channel.worker.process)
+            shutil.rmtree(channel.worker.playlist_path.parent, ignore_errors=True)
+            channel.worker = None
 
-    def stop_all(self) -> None:
-        with self._lock:
-            channel_numbers = list(self._workers.keys())
+    def _reap_loop(self):
+        while not self._shutdown.wait(self.reap_interval):
+            self.reap_idle()
 
-        for channel_number in channel_numbers:
-            self.stop(channel_number)
+    def reap_idle(self):
+        with self._guard:
+            channels = list(self._channels.items())
+        for number, channel in channels:
+            # Startup on another channel must not delay idle cleanup.
+            if not channel.lock.acquire(blocking=False):
+                continue
+            try:
+                if not self._live(channel.worker):
+                    self._discard_worker(channel)
+                for generation, expiry in list(channel.tails.items()):
+                    if time.monotonic() >= expiry:
+                        shutil.rmtree(self.output_root / str(number) / generation,
+                                      ignore_errors=True)
+                        del channel.tails[generation]
+            except (OSError, subprocess.TimeoutExpired):
+                logger.exception("Offline channel %s cleanup failed, will retry", number)
+            finally:
+                channel.lock.release()
 
+    def stop(self, number):
+        channel = self._channel(number)
+        if channel is None:
+            return
+        with channel.lock:
+            self._discard_worker(channel)
+            for generation in channel.tails:
+                shutil.rmtree(self.output_root / str(number) / generation, ignore_errors=True)
+            channel.tails.clear()
+
+    def stop_all(self):
+        self._shutdown.set()
+        with self._guard:
+            numbers = list(self._channels)
+        for number in numbers:
+            try:
+                self.stop(number)
+            except (OSError, subprocess.TimeoutExpired):
+                logger.exception("Could not stop offline channel %s", number)
+        if self._reaper and self._reaper is not threading.current_thread():
+            self._reaper.join(timeout=5)
