@@ -210,57 +210,51 @@ Dayparts use the camera’s IANA timezone, defaulting to `America/New_York`.
 
 A separate `dayparts_name` allows natural guide titles such as `Morning at Oakland Zoo` without requiring the IPTV channel name itself to use that wording.
 
-The Simple and Dayparts generators in `guide.py` also supply Zookeeper’s local preview.
+The optional `dayparts_dst_shift` moves the six boundaries one hour
+earlier while the camera observes daylight saving time. Determine each
+boundary from its own local date so one overnight programme can straddle
+a clock change. Simple uses elapsed hours over seven calendar days,
+including the repeated hour in fall and skipping the missing hour in
+spring. Its calendar uses New York by default and switches to the camera
+zone for custom events or guide-visible offline hours.
 
-### Custom — planned
+### Custom guide blocks
 
-Custom guide behavior is intended to provide an automatic baseline with explicitly configured programme exceptions. It should remain separate from Dayparts rather than turning Dayparts into a generic scheduling framework.
+`guide.generate_programmes` supplies XMLTV and Zookeeper's draft preview.
+It builds the Simple or Dayparts baseline, overlays non-overlapping
+`guide_blocks`, then overlays any guide-visible offline window. Each
+replacement occupies one continuous interval, even across multiple
+programmes or midnight. Preserve the original title and description on
+both sides. Custom events follow the camera's wall clock independently
+of the Dayparts shift.
 
-### Scheduled offline hours — backlog
+`channel_schedule.py` validates daily or weekday-specific entries and
+converts their local times to absolute instants. Compare intervals in UTC
+so the repeated hour remains ordered. A repeated boundary uses its first
+occurrence. A nonexistent time advances to the first valid minute. Skip
+collapsed windows. Invalid schedules abort generation before publication.
 
-Let each channel have an optional daily window with independent guide and
-playback behavior. Keep the channel in the lineup with its usual number.
-This feature is planned. No scheduling fields are currently supported.
+### Scheduled offline hours
 
-In Zookeeper, put **Scheduled offline hours** under **Guide → Advanced**.
-Offer an enable checkbox, **Start** and **End** in half-hour increments,
-a visible **Schedule timezone** and three radio buttons under **Apply to**.
-Keep these settings available for both Simple and Dayparts. Store the
-schedule in YAML so it can also be edited without Zookeeper.
+Each channel can have one daily half-hour-aligned window. Its IANA timezone
+defaults to the camera zone and can be overridden for household time.
+The start is inclusive and the end is exclusive. An earlier end means the
+following day. A scheduled channel remains enabled in the lineup.
 
-| Apply to | XMLTV and guide preview | New tunes during the window |
+| Mode | Guide and preview | New tunes |
 | --- | --- | --- |
-| Guide only | Show “Channel Offline” | Resolve normally |
-| Playback only | Keep regular programming | Serve the Sleeping Giraffe |
-| Guide and playback | Show “Channel Offline” | Serve the Sleeping Giraffe |
+| `guide` | Channel Offline | Resolve normally |
+| `playback` | Regular listings and events | Sleeping Giraffe |
+| `both` | Channel Offline | Sleeping Giraffe |
 
-- **Camera downtime.** For a Cheyenne camera expected to be offline from
-  4 PM to 8 AM Eastern, choose Guide and playback. End the afternoon
-  programme at 4 PM, show one continuous overnight block, then resume the
-  regular programme already in progress at 8 AM.
-- **Bedtime.** Choose Playback only starting at 7 PM. A new tune gets the
-  Sleeping Giraffe while the family still sees the usual guide.
-
-#### Proposed behavior for the first version
-
-- Use local wall time in an explicit IANA zone, initially the camera zone
-  with an override for household time. For Eastern time use
-  `America/New_York`. Keep the Dayparts timezone independent. Include the
-  start, exclude the end, allow overnight windows and reject equal times.
-- Generate normal programmes first. For guide changes, trim or split them
-  around the window and insert one offline block per window, clipped to
-  guide coverage. Check midnight, daylight saving changes and both ends
-  of the seven-day guide for gaps, overlaps and zero-length programmes.
-  Use the same logic in Zookeeper's preview.
-- For scheduled playback, check the window before any provider lookup,
-  cached live handoff or encoder startup. Skip recovery probes during it.
-  Scheduled sleep is intentional and must not add an outage penalty.
-  At the end, allow normal tuning again even if automatic recovery is off.
-- Test viewers already watching at both boundaries. A bridge fetching
-  upstream media directly can continue past bedtime until it retunes.
-  For an active scheduled sleeper, test ending its playlist at the next
-  request after the window so the bridge can reopen the channel. Verify
-  bridge retry limits before promising an automatic switch.
+For playback schedules, check the window before provider selection,
+cached handoff or encoder startup. `recovery.py` tracks the next window
+against the fallback generation, including outages that start before
+scheduled sleep. Drop outstanding recovery evidence when the window
+starts. A read or tune after the window ends finishes that generation
+so the bridge can reopen the channel. No timer polls the schedule.
+The bridge may require a manual retune. Doodah cannot interrupt a live
+upstream redirect that never returns to the server.
 
 ## Overlapping tunes
 

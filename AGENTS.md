@@ -70,6 +70,15 @@ that make that everyday experience dependable and easy to understand.
   `America/New_York` using the startup channel snapshot. Config changes require
   restarting Doodah to regenerate both metadata outputs. Generation alone does
   not cause Plex to import the guide.
+- Use `guide.generate_programmes` for both XMLTV and desktop previews.
+  Dayparts can shift one hour earlier during daylight saving time. Keep
+  custom events and offline hours on their own local clocks. Guide-visible
+  offline hours take priority over events. Validate DST gaps, repeated hours
+  and overnight windows using real elapsed time.
+- Keep calendar logic in `channel_schedule.py`. Scheduled playback suppresses
+  provider lookups and recovery checks independently of automatic recovery.
+  Test scheduled wake-up with recovery off. A direct upstream viewer may
+  continue watching past the cutoff until the bridge retunes.
 - With optional recovery enabled, fallback media requests drive recovery in
   `recovery.py`. Keep the first direct HLS tune and confirmed reopen fast.
   Only rapid repeats may sample direct HLS. Pass through uncertain results

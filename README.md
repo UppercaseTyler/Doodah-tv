@@ -171,7 +171,10 @@ Planned providers:
 | --- | --- | --- |
 | `dayparts_name` | No | Friendly location name used in Dayparts titles, such as `Morning at Oakland Zoo`. |
 | `dayparts_theme` | No | Options: `standard` (default), `fantasy`, `poetic`, `aquarium`, `bananas`, `random` |
-| `timezone` | No | IANA timezone (for example `America/Denver`) used to match Dayparts to the camera's local time. |
+| `timezone` | No | Camera timezone for Dayparts and custom blocks, such as `America/Denver`. Defaults to `America/New_York`. |
+| `dayparts_dst_shift` | No | Set to `true` to move Dayparts one hour earlier during daylight saving time. Defaults to `false`. |
+| `guide_blocks` | No | Custom events that replace part of the regular guide. |
+| `offline_hours` | No | Daily offline window for the guide, playback or both. |
 
 ## Server configuration
 
@@ -256,10 +259,63 @@ Doodah generates seven days of XMLTV with two supported styles:
 - `simple` — default repeating one-hour blocks titled with the channel name.
 - `dayparts` — time-of-day titles using the channel's timezone and selected theme.
 
-Overnight remains one continuous programme from 22:00 to 07:00 across midnight.
+By default, Overnight runs continuously from 22:00 to 07:00 across midnight.
 The `random` theme deterministically chooses `standard`, `fantasy`, or `poetic`
 for each date/channel/daypart; `aquarium` and `bananas` are explicit-only.
 See `config.example.yaml` for all Dayparts options and defaults.
+
+### Custom blocks and scheduled offline hours
+
+In Zookeeper, choose **Guide → Advanced schedule**. Add a feeding or keeper
+talk, select its weekdays and enter its start and end in camera time. Use the
+day picker next to the preview to see the whole schedule for that date.
+The same options work in YAML under a channel with either guide style.
+
+```yaml
+timezone: America/New_York
+dayparts_dst_shift: true
+guide_blocks:
+  - title: Penguins Eatin’
+    start: "10:00"
+    end: "10:15"
+    description: Join the keepers for the morning penguin feeding.
+offline_hours:
+  start: "16:00"
+  end: "08:00"
+  mode: both
+```
+
+During standard time, Morning resumes at 10:15 and finishes at 11. With the
+optional Dayparts shift, Morning normally runs from 6 to 10 during daylight
+saving time. In this example offline hours hide the first two hours. The
+feeding still starts at 10 and Midday resumes at 10:15. The shift
+does not change event times, offline hours or the guide refresh time.
+
+- Quote times as `"HH:MM"`. An earlier end means the next day. Equal times
+  and overlapping custom blocks are invalid. Events repeat daily unless you
+  add a list of start days such as `days: [mon, wed, fri]`. An omitted
+  description uses the channel description.
+- Set offline hours in half-hour steps. They use camera time unless the
+  window has its own `timezone`, useful for a household bedtime. The start
+  is inclusive and the end is exclusive. Omit the window to disable it.
+- At clock changes the first occurrence of a repeated time wins. Skipped
+  boundaries move to the first valid minute. An event entirely inside a
+  skipped hour is omitted that day.
+
+| Mode | Guide and preview | New tunes |
+| --- | --- | --- |
+| `guide` | Channel Offline replaces even custom events | Normal playback |
+| `playback` | Regular programming, including events | Sleeping Giraffe |
+| `both` | Channel Offline replaces even custom events | Sleeping Giraffe |
+
+With scheduled playback, Doodah skips provider lookups and recovery probes
+during the window. A camera already streaming directly can continue past
+bedtime until retuned. When the window ends, an active sleeper ends on the
+next media request so the bridge can reopen the channel. This works with
+automatic recovery off. If the player stops or the bridge runs out of
+retries, retune manually. The setting is unsuitable as a parental lock.
+
+### Refreshing the guide
 
 The playlist and guide are generated at startup. The guide is then regenerated
 daily at midnight in `America/New_York`, independently of channel timezones.
@@ -341,7 +397,7 @@ does not grant rights to that content or software.
 
 ## Zookeeper desktop editor
 
-Zookeeper **v0.1.0** is an optional local editor for Doodah's YAML files. From the repository
+Zookeeper **v0.2.0** is an optional local editor for Doodah's YAML files. From the repository
 root on macOS, set up Python 3.12 and run:
 
 ```sh
@@ -372,8 +428,10 @@ Set the host to an address your bridge can reach before using it.
    the giraffe in the editor only. Manual checks allow 15 seconds for discovery and logos
    and 45 seconds for preview. Only test URLs you trust.
 4. Fill in Channel and Guide, then press OK to stage the edit. The Guide tab
-   previews the current and next three programmes from unsaved fields. Dayparts
-   uses the camera timezone and Simple uses America/New_York. The preview
+   previews the current and next three programmes or a selected day from
+   unsaved fields. Simple uses America/New_York unless custom events or
+   guide-visible offline hours are set. Scheduled guides and Dayparts use
+   the camera timezone. The preview
    updates each minute while visible and does not query Plex. Local logo
    filenames refer to assets/logos in the Doodah checkout.
 5. **Review & save** shows a local diff that may contain private URLs.
@@ -394,7 +452,7 @@ After the desktop setup above, run these commands on a Mac:
 zookeeper/mac/build.sh
 ```
 
-Double-click `output/mac/0.1.0/Zookeeper.app`. Use Open to select a YAML file.
+Double-click `output/mac/0.2.0/Zookeeper.app`. Use Open to select a YAML file.
 If a config.yaml sits beside the app, it opens automatically. The build
 includes Python, Qt, FFmpeg, yt-dlp and the repository logos. It excludes
 your private YAML. Custom local logos added after the build require a rebuild
