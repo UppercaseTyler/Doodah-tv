@@ -88,7 +88,11 @@ class AtomicGuideTests(unittest.TestCase):
             self.assertEqual(reader.read(), old)
         root = ET.parse(self.path).getroot()
         self.assertEqual(len(root.findall("channel")), 2)
-        self.assertEqual(len(root.findall("programme[@channel='101']")), 7 * 24)
+        simple = root.findall("programme[@channel='101']")
+        first = datetime.strptime(simple[0].get("start"), "%Y%m%d%H%M%S %z")
+        last = datetime.strptime(simple[-1].get("stop"), "%Y%m%d%H%M%S %z")
+        self.assertEqual((last.date() - first.date()).days, 7)
+        self.assertEqual(len(simple) * 3600, (last - first).total_seconds())
         self.assertFalse(list(self.root.glob("*.tmp")))
 
     def test_failed_replacement_preserves_old_file_and_cleans_temporary_file(self):

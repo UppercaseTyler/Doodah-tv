@@ -121,6 +121,7 @@ class DoodahRequestHandler(BaseHTTPRequestHandler):
             return
         number, generation, filename = int(match[1]), match[2], match[3]
         try:
+            RECOVERY.scheduled_media(number, generation)
             if filename == "playlist.m3u8":
                 content = OFFLINE_MANAGER.playlist_content(number, generation)
                 content_type = "application/vnd.apple.mpegurl"
@@ -194,9 +195,10 @@ class DoodahRequestHandler(BaseHTTPRequestHandler):
     def _tune(self, channel, settings, managed_playlist):
         number = channel["number"]
         auto = settings.get("automatic_recovery") is True
-        if not auto:
-            RECOVERY.forget(number)
-        if not auto or not RECOVERY.sleeping(channel):
+        scheduled, window = RECOVERY.scheduled_tune(channel)
+        if not auto and not scheduled:
+            RECOVERY.forget(number, keep_schedule=bool(window))
+        if not scheduled and (not auto or not RECOVERY.sleeping(channel)):
             try:
                 playlist = MJPEG_MANAGER.existing_playlist(number, channel)
                 if playlist is None:
@@ -221,7 +223,9 @@ class DoodahRequestHandler(BaseHTTPRequestHandler):
                 # Resolver messages and URLs may contain signed query parameters.
                 log(f"channel={number} unavailable={type(error).__name__}")
 
-        path = RECOVERY.fallback(channel) if auto else OFFLINE_MANAGER.get_or_start(number)
+        path = (RECOVERY.fallback(channel) if auto and not scheduled
+                else OFFLINE_MANAGER.get_or_start(number))
+        RECOVERY.track_schedule(number, path.parent.name, window)
         return "redirect", (f"http://{settings['host']}:{settings['port']}"
                             f"/offline/{number}/{path.parent.name}/{path.name}")
 

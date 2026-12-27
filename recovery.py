@@ -2,6 +2,7 @@
 
 from concurrent.futures import Future
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import json
 import logging
 import os
@@ -12,6 +13,7 @@ import threading
 import time
 from weakref import WeakValueDictionary
 
+from channel_schedule import playback_window
 from providers.recovery import Observation
 
 COOLDOWNS = (60, 300, 600)
@@ -90,6 +92,7 @@ class RecoveryManager:
         self._locks = WeakValueDictionary()
         self._tunes = {}
         self._outages = {}
+        self._schedules = {}
         self._ready = {}
         self._recent = {}
         self._direct = set()
@@ -108,6 +111,12 @@ class RecoveryManager:
         """Share a decision only with identical requests already waiting for it."""
         number = channel["number"]
         key = (channel, settings, managed_playlist)
+        if channel.get("offline_hours"):
+            # A second viewer after the cutoff must not inherit a lookup
+            # that started while the camera was still open.
+            now = datetime.now(timezone.utc)
+            window = playback_window(channel, now)
+            key += (bool(window and window[0] <= now),)
         with self._guard:
             # A playlist request can arrive between two ordinary tunes. Keep
             # every outstanding decision visible until its own lookup finishes.
@@ -133,15 +142,61 @@ class RecoveryManager:
                 if not pending:
                     del self._tunes[number]
 
-    def forget(self, number):
-        # Called under tune_lock when a channel is disabled, removed or changed.
+    def _clear_evidence(self, number):
         with self._guard:
             self._ready.pop(number, None)
             self._recent.pop(number, None)
             self._waiting.pop(number, None)
-        if self._outages.pop(number, None):
+        return self._outages.pop(number, None)
+
+    def forget(self, number, *, keep_schedule=False):
+        # Called under tune_lock when a channel is disabled, removed or changed.
+        if not keep_schedule:
+            self._schedules.pop(number, None)
+        if self._clear_evidence(number):
             self.offline.stop(number)
             self.mjpeg.stop(number)
+
+    def _suspend(self, number):
+        # Keep any existing giraffe playing, but drop live sessions and penalties.
+        self._clear_evidence(number)
+        self.mjpeg.stop(number)
+
+    def scheduled_media(self, number, generation):
+        """An active sleeper enters or leaves scheduled hours on its own reads."""
+        entry = self._schedules.get(number)
+        if not entry or entry[0] != generation:
+            return
+        _, start, end = entry
+        now = datetime.now(timezone.utc)
+        if now < start or (now < end and number not in self._outages):
+            return
+        with self.tune_lock(number):
+            if self._schedules.get(number) != entry:
+                return
+            self._suspend(number)
+            if now >= end:
+                self.offline.finish(number, generation)
+                self._schedules.pop(number, None)
+
+    def scheduled_tune(self, channel):
+        """Under tune_lock, retire an expired sleeper before a new decision."""
+        number = channel["number"]
+        now = datetime.now(timezone.utc)
+        previous = self._schedules.get(number)
+        window = playback_window(channel, now)
+        if previous and previous[1:] != window:
+            self.offline.finish(number, previous[0])
+            self._schedules.pop(number, None)
+            self._clear_evidence(number)
+        active = window is not None and window[0] <= now
+        if active:
+            self._suspend(number)
+        return active, window
+
+    def track_schedule(self, number, generation, window):
+        if window:
+            self._schedules[number] = (generation, *window)
 
     def sleeping(self, channel):
         number = channel["number"]
@@ -282,6 +337,9 @@ class RecoveryManager:
         if (self._shutdown.is_set() or self._outages.get(number) is not state
                 or not self.offline.active(number, state.generation)):
             return False
+        schedule = self._schedules.get(number)
+        if schedule and datetime.now(timezone.utc) >= schedule[1]:
+            return False
         config = self.load_config()
         valid = (config["server"].get("automatic_recovery") is True
                  and state.channel in config["channels"] and state.channel.get("enabled", True))
@@ -329,6 +387,7 @@ class RecoveryManager:
                 state.successes += 1
                 if state.successes == CONFIRMATIONS and self.offline.finish(number, state.generation):
                     self._outages.pop(number)
+                    self._schedules.pop(number, None)
                     if not tail:
                         with self._guard:
                             if not self._shutdown.is_set():

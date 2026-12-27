@@ -31,7 +31,21 @@ channels:
     dayparts_name: the Example Zoo
     dayparts_theme: standard
     timezone: America/New_York
+    # Optional. Shift only Dayparts one hour earlier during daylight saving time.
+    dayparts_dst_shift: false
     guide_description: Live view from the Example Zoo.
+    # Optional for either style. Quote all times and use the 24-hour clock.
+    # guide_blocks:
+    #   - title: Penguins Eatin’
+    #     start: "10:00"
+    #     end: "10:15"
+    #     description: Join the keepers for the morning penguin feeding.
+    #     days: [mon, tue, wed, thu, fri]  # Omit for every day.
+    # offline_hours:
+    #   start: "16:00"
+    #   end: "08:00"
+    #   mode: both  # guide | playback | both
+    #   timezone: America/New_York  # Omit to follow the camera.
 
 # Dayparts use Overnight (22:00–07:00), Morning (07:00–11:00),
 # Midday (11:00–15:00), Afternoon (15:00–18:00), Evening (18:00–20:00),

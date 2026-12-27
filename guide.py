@@ -3,17 +3,17 @@ import os
 import tempfile
 import warnings
 import xml.etree.ElementTree as ET
-from datetime import datetime, timedelta, time
+from datetime import datetime, timedelta, time, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from xml.sax.saxutils import escape, quoteattr
 
+from channel_schedule import DEFAULT_TIMEZONE, offline_zone, validate_schedule, windows
 from logos import channel_logo_url
 
 
 OUTPUT_DIR = "output"
 GUIDE_FILE = os.path.join(OUTPUT_DIR, "guide.xml")
 
-DEFAULT_TIMEZONE = "America/New_York"
 GUIDE_DAYS = 7
 
 
@@ -178,99 +178,109 @@ def render_dayparts_title(
     return template.format(name=dayparts_name)
 
 
+def has_guide_schedule(channel):
+    return bool(channel.get("guide_blocks")) or channel.get("offline_hours", {}).get("mode") in ("guide", "both")
+
+
 def generate_simple_programmes(channel: dict) -> list[dict]:
-    channel_timezone = ZoneInfo(DEFAULT_TIMEZONE)
-
-    now = datetime.now(channel_timezone)
-    start_date = now.date()
-
+    zone = get_channel_timezone(channel) if has_guide_schedule(channel) else ZoneInfo(DEFAULT_TIMEZONE)
+    today = datetime.now(zone).date()
+    # Step in elapsed hours so both occurrences of a repeated hour get
+    # listings and a nonexistent spring hour never creates a zero-length one.
+    start = datetime.combine(today, time.min, zone).astimezone(timezone.utc)
+    end = datetime.combine(today + timedelta(days=GUIDE_DAYS), time.min, zone).astimezone(timezone.utc)
     programmes = []
-
-    for day_offset in range(GUIDE_DAYS):
-        current_date = start_date + timedelta(days=day_offset)
-
-        day_start = datetime.combine(
-            current_date,
-            time.min,
-            tzinfo=channel_timezone,
-        )
-
-        for hour in range(24):
-            start = day_start + timedelta(hours=hour)
-            stop = start + timedelta(hours=1)
-
-            programmes.append(
-                {
-                    "start": start,
-                    "stop": stop,
-                    "title": channel["name"],
-                }
-            )
-
+    while start < end:
+        stop = min(end, start + timedelta(hours=1))
+        programmes.append({"start": start.astimezone(zone), "stop": stop.astimezone(zone),
+                           "title": channel["name"]})
+        start = stop
     return programmes
 
 
 def generate_dayparts_programmes(channel: dict) -> list[dict]:
-    channel_timezone = get_channel_timezone(channel)
-    dayparts_theme = get_dayparts_theme(channel)
+    zone = get_channel_timezone(channel)
+    theme = get_dayparts_theme(channel)
+    today = datetime.now(zone).date()
+    shift = channel.get("dayparts_dst_shift", False)
 
-    now = datetime.now(channel_timezone)
-    start_date = now.date()
+    def boundary(day, clock):
+        local = datetime.combine(day, clock, zone)
+        if shift and local.dst():
+            return local - timedelta(hours=1)
+        return local
 
-    window_start = datetime.combine(
-        start_date,
-        time.min,
-        tzinfo=channel_timezone,
-    )
-    window_end = datetime.combine(
-        start_date + timedelta(days=GUIDE_DAYS),
-        time.min,
-        tzinfo=channel_timezone,
-    )
-
+    # Each boundary uses its own date so the overnight programme can span
+    # a change of offset without shifting the next morning twice.
     programmes = []
-    first_daypart_date = start_date - timedelta(days=1)
-
-    for day_offset in range(GUIDE_DAYS + 1):
-        current_date = first_daypart_date + timedelta(days=day_offset)
-
-        for daypart in DAYPARTS:
-            start = datetime.combine(
-                current_date,
-                daypart["start"],
-                tzinfo=channel_timezone,
-            )
-
-            if daypart["stop"] <= daypart["start"]:
-                stop_date = current_date + timedelta(days=1)
-            else:
-                stop_date = current_date
-
-            stop = datetime.combine(
-                stop_date,
-                daypart["stop"],
-                tzinfo=channel_timezone,
-            )
-
-            if stop <= window_start or start >= window_end:
+    for offset in range(-1, GUIDE_DAYS):
+        day = today + timedelta(days=offset)
+        for part in DAYPARTS:
+            overnight = part["stop"] <= part["start"]
+            if offset < 0 and not overnight:
                 continue
+            programmes.append({
+                "start": boundary(day, part["start"]),
+                "stop": boundary(day + timedelta(days=overnight), part["stop"]),
+                "title": render_dayparts_title(channel, part["id"], day, theme),
+            })
+    return sorted(programmes, key=lambda p: p["start"])
 
-            programmes.append(
-                {
-                    "start": start,
-                    "stop": stop,
-                    "title": render_dayparts_title(
-                        channel=channel,
-                        daypart_id=daypart["id"],
-                        current_date=current_date,
-                        theme=dayparts_theme,
-                    ),
-                }
-            )
 
-    programmes.sort(key=lambda programme: programme["start"])
+def _overlay(programmes, replacements):
+    """Cut out each replacement once, even when it spans several programmes."""
+    if not replacements:
+        return programmes
+    result = []
+    remaining = iter(programmes)
+    current = next(remaining, None)
+    for block in sorted(replacements, key=lambda p: p["start"]):
+        while current and current["stop"] <= block["start"]:
+            result.append(current)
+            current = next(remaining, None)
+        if current and current["start"] < block["start"]:
+            result.append(dict(current, stop=block["start"]))
+        result.append(block)
+        while current and current["stop"] <= block["stop"]:
+            current = next(remaining, None)
+        if current and current["start"] < block["stop"]:
+            current = dict(current, start=block["stop"])
+    if current:
+        result.append(current)
+    result.extend(remaining)
+    return result
 
-    return programmes
+
+def generate_programmes(channel):
+    """One timeline for the published guide and Zookeeper's unsaved preview."""
+    validate_schedule(channel)
+    if get_guide_style(channel) == "dayparts":
+        base = generate_dayparts_programmes(channel)
+    else:
+        base = generate_simple_programmes(channel)
+    offline = channel.get("offline_hours", {})
+    show_offline = offline.get("mode") in ("guide", "both")
+    if not has_guide_schedule(channel):
+        return base
+
+    # Compare actual instants in UTC, including the two occurrences of 1 AM.
+    zone = get_channel_timezone(channel)
+    programmes = [dict(p, start=p["start"].astimezone(timezone.utc),
+                       stop=p["stop"].astimezone(timezone.utc)) for p in base]
+    start, end = programmes[0]["start"], programmes[-1]["stop"]
+    events = []
+    for block in channel.get("guide_blocks", []):
+        for a, b in windows(block, zone, start, end):
+            events.append(dict(start=a, stop=b, title=block["title"],
+                               description=block.get("description")))
+    programmes = _overlay(programmes, events)
+    if show_offline:
+        closures = [dict(start=a, stop=b, title="Channel Offline",
+                         description="This channel is scheduled to be offline.")
+                    for a, b in windows(offline, offline_zone(channel), start, end)]
+        programmes = _overlay(programmes, closures)
+    return [dict(p, start=p["start"].astimezone(zone), stop=p["stop"].astimezone(zone))
+            for p in programmes]
 
 
 def generate_xmltv(channels, server_config):
@@ -289,21 +299,11 @@ def generate_xmltv(channels, server_config):
 
     for channel in channels:
         channel_id = str(channel["number"])
-        guide_style = get_guide_style(channel)
-
-        description = escape(
-            channel.get(
-                "guide_description",
-                f"Live stream from Doodah TV: {channel['name']}",
-            )
+        default_description = channel.get(
+            "guide_description", f"Live stream from Doodah TV: {channel['name']}"
         )
-
-        if guide_style == "dayparts":
-            programmes = generate_dayparts_programmes(channel)
-        else:
-            programmes = generate_simple_programmes(channel)
-
-        for programme in programmes:
+        for programme in generate_programmes(channel):
+            description = escape(programme.get("description") or default_description)
             title = escape(programme["title"])
 
             lines.append(
