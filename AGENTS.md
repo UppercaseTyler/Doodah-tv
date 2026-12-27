@@ -70,8 +70,15 @@ that make that everyday experience dependable and easy to understand.
   `America/New_York` using the startup channel snapshot. Config changes require
   restarting Doodah to regenerate both metadata outputs. Generation alone does
   not cause Plex to import the guide.
-- Automatic background recovery from sleeping fallback remains planned. Do not
-  describe request-driven retries as seamless recovery.
+- With optional recovery enabled, fallback media requests drive recovery in
+  `recovery.py`. Keep the first direct HLS tune and confirmed reopen fast.
+  Only rapid repeats may sample direct HLS. Pass through uncertain results
+  and prioritize waiting fallback viewers within the shared two-check limit.
+  Keep checks bounded and provider-specific evidence in `providers/recovery.py`.
+  Share overlapping identical tune decisions and clear outage state on a
+  failed fallback start. A terminal playlist can consume a bridge retry.
+  Test repeated outages as well as one successful handoff. Bridge reconnection
+  and client continuity need separate verification.
 
 Read [README.md](README.md) for configuration and current behavior and
 [architecture.md](architecture.md) for component responsibilities. Check code
@@ -113,7 +120,9 @@ when documentation disagrees and flag discrepancies.
   placeholders there. Update it and the README when adding configuration fields.
 - Preserve existing YAML comments and formatting where practical. Keep channel
   identity first (`name`, `number`, optional `logo`), then `enabled`, `source`,
-  `url`, provider options, and guide fields. Numbers must be unique.
+  `url`, provider options, and guide fields. Numbers must be unique positive
+  integers of up to 18 digits. Preserve an omitted `enabled` and treat it as
+  true in providers, metadata and the editor.
 - Prefer verified official source URLs. Use a stable live URL when an operator
   rotates broadcast IDs, but test how the resolver handles it and explain any
   retuning limitation at broadcast boundaries.
@@ -151,6 +160,22 @@ bytes alone does not prove that a channel plays correctly.
 - Clearly label the evidence: resolver-tested, segment-decoded, deployed endpoint
   checked, Plex grid populated, and actually watched on a client are different
   levels of verification. Do not claim Apple TV playback from server-side tests.
+
+## Git workflow
+
+- Keep `main` stable for production-ready releases. Use `development` for
+  completed, tested sprint work. Start each feature on a short-lived
+  `feature/<name>` branch from the latest `development`.
+- Commit meaningful milestones. Review the staged diff and new files for
+  private data, generated output and unrelated edits before each commit.
+- At sprint close, integrate completed features into `development`, validate
+  the combined changes and push `development` to GitHub. Verify its remote
+  commit matches the tested local commit. If the remote has advanced,
+  reconcile the changes and retest without force-pushing.
+- Keep unfinished work on its feature branch. The sprint push does not
+  authorize merging into `main`, publishing a release or deploying to Elrond.
+  Promote reviewed changes to `main` when the user approves the release.
+  Follow the separate deployment instructions below.
 
 ## Development and deployment
 
