@@ -115,8 +115,8 @@ Channel fields are intentionally ordered from user-facing identity to implementa
 | Field | Required | Description |
 | --- | --- | --- |
 | `name` | Yes | Human-readable channel name. |
-| `number` | Yes | IPTV channel number. Must be unique. |
-| `enabled` | Yes | Whether the channel is included in generated output. |
+| `number` | Yes | Unique positive integer of up to 18 digits. Leave it unquoted. |
+| `enabled` | No | Include the channel in the lineup. Use unquoted `true` (default) or `false`. |
 | `source` | Yes | Provider used to resolve the stream. |
 | `url` | Yes | Provider page or stream URL. |
 | `guide_description` | No | Programme description shown in the XMLTV guide. |
@@ -180,6 +180,7 @@ server:
   bind: 0.0.0.0
   host: 192.168.1.100
   port: 8090
+  automatic_recovery: false
 ```
 
 `host` should be an address that your IPTV bridge can use to reach Doodah.
@@ -190,7 +191,7 @@ Doodah exposes resources including:
 /playlist.m3u
 /guide.xml
 /channel/<number>
-/offline/<channel>/<file>
+/offline/<channel>/<generation>/<file>
 /mjpeg/<channel>/playlist.m3u8
 /mjpeg/<channel>/<generation>/<segment>.ts
 ```
@@ -204,11 +205,49 @@ Plex can fetch XMLTV directly from Doodah at `http://<host>:8090/guide.xml`, ind
 
 ## Offline fallback
 
-When Doodah cannot resolve a configured provider, it can redirect the channel to a local HLS fallback generated from the bundled offline media.
+When a provider cannot resolve a channel, Doodah plays the bundled Sleeping
+Giraffe clip with silent stereo audio. Viewers of the same channel share one
+FFmpeg process that copies both tracks. After 30 seconds without a tune or a
+successful media read, Doodah retires the writer and removes its files on the
+next cleanup pass, normally within five seconds.
 
-This is the "Sleeping Giraffe" path.
+Overlapping identical tunes share one lookup. If both the camera and the
+fallback writer fail, Doodah returns HTTP 503 and the next tune can try
+the camera again.
 
-The fallback belongs to Doodah rather than to the IPTV bridge. Automatic detection of provider recovery is planned but is not part of the current health behavior yet.
+### Automatic recovery (experimental)
+
+Set `server.automatic_recovery` to `true` in YAML or check **Automatic recovery**
+in Zookeeper’s Server settings and restart Doodah. Leave it off (the default)
+to keep playing the fallback until someone retunes.
+
+- For a plain `hls` channel, the first tune goes straight to the camera.
+  If the same channel is requested again within 30 seconds, Doodah can
+  spend up to three seconds checking the playlist and a small media sample.
+  A second viewer can trigger this too. Clear failures such as a 503 or an
+  HTML error page start the Sleeping Giraffe. If the check times out, gives
+  an uncertain result or has no free slot, the bridge gets the original URL.
+- While a bridge is fetching the fallback, Doodah checks for recovery after
+  one minute. Another failure delays the next check for five minutes, then
+  ten minutes for each subsequent failure. Retuning during an outage shares
+  the fallback and keeps the same deadline.
+- Doodah requires three good observations at least five seconds apart. Only
+  confirmed recovery clears the penalty. An unchanged playlist gets more time,
+  and three consecutive stalls count as a failure. Recovery checks stop when
+  fallback requests stop. A bridge that keeps fetching still counts as a viewer.
+- On confirmation, Doodah ends the fallback playlist and keeps its final
+  segments available for 30 seconds. **The bridge must reopen the original
+  channel URL.** Some players stop at the end or briefly pause. If playback
+  stops, retune the channel. A bridge can also run out of retries.
+
+Doodah checks for advancing media and accessible segment bytes, including
+separate audio when selected. A replay or moving offline slate can still pass.
+Doodah cannot see playback failures after an upstream redirect. A player that
+never retries, or retries only after a long viewing session, can miss fallback.
+Reopening a confirmed stream skips the extra check.
+
+The [recovery test report](docs/sleeping-giraffe-recovery.md) covers isolated
+Dispatcharr trials, resource costs and remaining Plex checks.
 
 ## Guide
 
@@ -248,7 +287,7 @@ Before starting it:
 
 Doodah-TV is under active development.
 
-The core provider-resolution, playlist, guide, and offline-fallback architecture is working. Guide improvements and automatic recovery from offline fallback are active roadmap items.
+Automatic recovery is opt-in while we verify playback across bridges and TV clients.
 
 See `architecture.md` for the design principles and internal component responsibilities.
 

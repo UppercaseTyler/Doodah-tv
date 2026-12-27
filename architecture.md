@@ -69,7 +69,7 @@ YouTube provider
     ↓
 resolve current HLS URL
     ↓
-302 redirect
+selected HLS master with absolute URLs, or a 302 for a media playlist
 ```
 
 The IPTV bridge can continue to know the channel as `/channel/102`; Doodah handles rediscovery of the current provider URL whenever that endpoint is requested.
@@ -135,7 +135,7 @@ offline manager
         ↓
 local HLS for channel 102
         ↓
-redirect to /offline/102/playlist.m3u8
+redirect to /offline/102/<generation>/playlist.m3u8
 ```
 
 The offline media path is one intentional exception to direct upstream delivery. MJPEG-only camera conversion is the other; both produce local HLS on demand.
@@ -216,35 +216,108 @@ The Simple and Dayparts generators in `guide.py` also supply Zookeeper’s local
 
 Custom guide behavior is intended to provide an automatic baseline with explicitly configured programme exceptions. It should remain separate from Dayparts rather than turning Dayparts into a generic scheduling framework.
 
-## Planned health engine
+### Scheduled offline hours — backlog
 
-The health engine is planned recovery behavior, not current functionality.
+Let each channel have an optional daily window with independent guide and
+playback behavior. Keep the channel in the lineup with its usual number.
+This feature is planned. No scheduling fields are currently supported.
 
-Its purpose is to answer: how does Doodah know the provider has come back?
+In Zookeeper, put **Scheduled offline hours** under **Guide → Advanced**.
+Offer an enable checkbox, **Start** and **End** in half-hour increments,
+a visible **Schedule timezone** and three radio buttons under **Apply to**.
+Keep these settings available for both Simple and Dayparts. Store the
+schedule in YAML so it can also be edited without Zookeeper.
 
-```text
-provider unavailable
-        ↓
-serve offline fallback
-        ↓
-background provider-aware health checks
-        ↓
-provider appears healthy
-        ↓
-require consecutive successful checks
-        ↓
-stop that channel's fallback FFmpeg
-        ↓
-bridge sees fallback stream end
-        ↓
-bridge reconnects /channel/<number>
-        ↓
-Doodah resolves live provider again
-```
+| Apply to | XMLTV and guide preview | New tunes during the window |
+| --- | --- | --- |
+| Guide only | Show “Channel Offline” | Resolve normally |
+| Playback only | Keep regular programming | Serve the Sleeping Giraffe |
+| Guide and playback | Show “Channel Offline” | Serve the Sleeping Giraffe |
 
-The first implementation is intended to use lightweight in-memory state, one recovery worker per offline channel, and a backoff polling cadence. Provider-specific health checks should remain in the provider layer.
+- **Camera downtime.** For a Cheyenne camera expected to be offline from
+  4 PM to 8 AM Eastern, choose Guide and playback. End the afternoon
+  programme at 4 PM, show one continuous overnight block, then resume the
+  regular programme already in progress at 8 AM.
+- **Bedtime.** Choose Playback only starting at 7 PM. A new tune gets the
+  Sleeping Giraffe while the family still sees the usual guide.
 
-The health engine should not introduce a permanent live-media proxy.
+#### Proposed behavior for the first version
+
+- Use local wall time in an explicit IANA zone, initially the camera zone
+  with an override for household time. For Eastern time use
+  `America/New_York`. Keep the Dayparts timezone independent. Include the
+  start, exclude the end, allow overnight windows and reject equal times.
+- Generate normal programmes first. For guide changes, trim or split them
+  around the window and insert one offline block per window, clipped to
+  guide coverage. Check midnight, daylight saving changes and both ends
+  of the seven-day guide for gaps, overlaps and zero-length programmes.
+  Use the same logic in Zookeeper's preview.
+- For scheduled playback, check the window before any provider lookup,
+  cached live handoff or encoder startup. Skip recovery probes during it.
+  Scheduled sleep is intentional and must not add an outage penalty.
+  At the end, allow normal tuning again even if automatic recovery is off.
+- Test viewers already watching at both boundaries. A bridge fetching
+  upstream media directly can continue past bedtime until it retunes.
+  For an active scheduled sleeper, test ending its playlist at the next
+  request after the window so the bridge can reopen the channel. Verify
+  bridge retry limits before promising an automatic switch.
+
+## Overlapping tunes
+
+Concurrent requests with the same channel configuration, server settings and
+response type share one pending result. Interleaved playlist and redirect
+requests keep separate results for the same channel. Each handler writes its own response
+after the decision. A later tune normally resolves afresh. If the fallback
+writer cannot start, discard the outage so a retune can try the camera again.
+
+## Optional fallback recovery
+
+`server.automatic_recovery` defaults to false. With it enabled, `recovery.py`
+keeps in-memory outage state per channel. A failed tune starts a 60-second
+cooldown. Further failures wait 300 and then 600 seconds. Retunes share the
+outage. A new fallback generation keeps the deadline and discards old evidence.
+A restart clears this state.
+
+With recovery enabled, the first plain `hls` tune goes directly upstream.
+A repeat within 30 seconds of the last direct decision for the same channel
+configuration can trigger a check under that channel’s tune lock. Reopening
+a confirmed session skips it. One timer expires both recent tune records
+and unclaimed sessions. No timer fetches media.
+
+The retry check has a three-second process deadline, excluding fallback
+startup. It shares the two check slots with fallback recovery and yields to
+recently waiting fallback viewers. A busy slot, timeout or inconclusive result
+allows direct playback. A 404, 410, 503, ended playlist or clear non-media
+response can trigger fallback. The check samples one video rendition and
+unambiguous separate audio, up to five GETs before redirects. With multiple
+video choices it leaves selection to the bridge. A second viewer can look
+like a retry. This check cannot detect a failure without another tune.
+
+Successful fallback playlist and segment responses can start a due check.
+There is no lineup poll. Waiters retain arrival priority while they keep
+requesting media within five seconds. A check only starts on that channel’s
+own request. At most two checks run at once, one per channel.
+Fallback recovery I/O runs outside the tune lock. Each recovery check runs
+in a disposable process group with a 40-second deadline, including YouTube
+extraction. A session is resolved once per attempt.
+
+`providers/recovery.py` checks live HLS playlists up to 1 MiB and samples up
+to 4 KiB from each selected track’s latest segment. A separate audio track
+must advance too. Check spacing is at least five seconds or half the longest
+target duration, whichever is greater. Three unchanged observations count
+as a failure. For MJPEG, `mjpeg_manager.py` verifies advancing local segments
+from one encoder, with at most two unclaimed recovery encoders at once.
+These incur the normal MJPEG CPU and bandwidth costs during confirmation.
+
+After three good observations the coordinator checks activity, configuration
+and generation again. `offline_manager.py` stops that writer and serves the
+last playlist with one `#EXT-X-ENDLIST` for 30 seconds. Each run uses isolated
+files and no-store responses. The bridge must reopen `/channel/<number>`.
+One immediate retry can reuse the confirmed HLS session for up to 15 seconds
+or claim the shared MJPEG encoder. Live HLS still flows directly upstream.
+
+A bridge may exhaust its retry budget. A direct player may stop. Playback
+after redirect is invisible to Doodah. See the [bridge tests and limitations](docs/sleeping-giraffe-recovery.md).
 
 ## Configuration
 
@@ -263,7 +336,6 @@ channels:
     enabled: true
     source: ozolio
     url: https://www.ozolio.com/explore/EXAMPLE
-    guide_title: Oakland Zoo Giraffes
     guide_description: Live giraffe habitat from the Oakland Zoo.
 ```
 
@@ -280,12 +352,16 @@ Core channel configuration fields shall appear in the following order:
 ```text
 name
 number
+logo (optional)
 enabled
 source
 url
 ```
 
-Additional feature-specific fields follow the core channel identity and source fields.
+Use unique positive integer channel numbers of at most 18 digits to match
+the HTTP routes. Omitting `enabled` defaults to true throughout the lineup,
+editor and providers. Additional feature-specific fields follow the core
+channel identity and source fields.
 
 **Rationale**
 
