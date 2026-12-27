@@ -10,6 +10,8 @@ import yaml
 from ruamel.yaml import YAML
 from ruamel.yaml.constructor import RoundTripConstructor
 
+from channel_schedule import validate_schedule
+
 
 class ConfigConstructor(RoundTripConstructor):
     def check_mapping_key(self, node, key_node, mapping, key, value):
@@ -79,6 +81,7 @@ def validate(data):
             raise ValueError("Invalid relay server URL.")
         if c.get("timezone"):
             ZoneInfo(c["timezone"])
+        validate_schedule(c)
         logo = c.get("logo") or ""
         if not web_url(logo) and (urlsplit(logo).scheme or Path(logo).is_absolute() or ".." in Path(logo).parts):
             raise ValueError("Use an HTTP(S) logo or a filename under assets/logos.")

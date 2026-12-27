@@ -20,6 +20,8 @@ from PySide6.QtWidgets import (
 from zookeeper import __version__, config
 from zookeeper.lineup import Lineup
 from zookeeper.preview import GuidePreview
+from zookeeper.schedule import ScheduleDialog
+from channel_schedule import validate_schedule
 from zookeeper.theme import Masthead, apply_theme
 from zookeeper.discovery import source_for
 
@@ -124,8 +126,24 @@ class Editor(QDialog):
             self.field("dayparts_name", "Location")
             self.field("dayparts_theme", "Theme", ["", "standard", "fantasy", "poetic", "aquarium", "bananas", "random"])
             self.field("timezone", "Camera timezone", [""] + sorted(available_timezones()))
-            self.guide_preview = GuidePreview(self.fields)
+            self.dst = QCheckBox("Start Dayparts one hour earlier during daylight saving time")
+            self.dst.setChecked(channel.get("dayparts_dst_shift") is True)
+            self.form.addRow(self.dst)
+            self.schedule = {key: channel[key] for key in ("guide_blocks", "offline_hours") if key in channel}
+            actions = QHBoxLayout()
+            self.form.addRow(actions)
+            self.advanced = button(actions, "Advanced schedule…", self.edit_schedule)
+            self.advanced.setObjectName("accent")
+            self.summary = QLabel()
+            actions.addWidget(self.summary)
+            actions.addStretch()
+            self.preview_day = QComboBox()
+            self.preview_day.addItems(["Now & next", "Today", "Tomorrow"] +
+                                      [f"In {n} days" for n in range(2, 7)])
+            actions.addWidget(self.preview_day)
+            self.guide_preview = GuidePreview(self.fields, self.schedule, self.dst, self.preview_day)
             self.form.addRow(self.guide_preview)
+            self.schedule_summary()
             self.style.currentTextChanged.connect(self.visibility)
             self.visibility()
         layout.insertWidget(0, Masthead(self.windowTitle(), compact=True))
@@ -158,8 +176,23 @@ class Editor(QDialog):
     def visibility(self):
         for field in (self.object, self.relay):
             self.camera_form.setRowVisible(field, self.source.currentText() == "ozolio")
-        for key in ("dayparts_name", "dayparts_theme", "timezone"):
+        for key in ("dayparts_name", "dayparts_theme"):
             self.form.setRowVisible(self.fields[key], self.style.currentText() == "dayparts")
+        self.form.setRowVisible(self.dst, self.style.currentText() == "dayparts")
+
+    def schedule_summary(self):
+        count = len(self.schedule.get("guide_blocks", []))
+        mode = self.schedule.get("offline_hours", {}).get("mode")
+        text = f"{count} block" + ("" if count == 1 else "s")
+        self.summary.setText(text + (f" · Offline ({mode})" if mode else ""))
+
+    def edit_schedule(self):
+        editor = ScheduleDialog(self, self.schedule, self.fields["timezone"].currentText().strip())
+        if editor.exec():
+            self.schedule.clear()
+            self.schedule.update(editor.draft)
+            self.schedule_summary()
+            self.guide_preview.update_preview()
 
     def choose_source(self):
         self.manual = bool(self.source.currentText())
@@ -333,6 +366,16 @@ class Editor(QDialog):
             if hasattr(self, "enabled") and (self.new_channel or "enabled" in self.original_record
                                              or not self.enabled.isChecked()):
                 self.record["enabled"] = self.enabled.isChecked()
+            if hasattr(self, "schedule"):
+                if self.dst.isChecked() or "dayparts_dst_shift" in self.original_record:
+                    self.record["dayparts_dst_shift"] = self.dst.isChecked()
+                else:
+                    self.record.pop("dayparts_dst_shift", None)
+                for key in ("guide_blocks", "offline_hours"):
+                    if key in self.schedule:
+                        self.record[key] = self.schedule[key]
+                    else:
+                        self.record.pop(key, None)
             if hasattr(self, "automatic_recovery"):
                 checked = self.automatic_recovery.isChecked()
                 if checked != (self.original_record.get("automatic_recovery") is True):
@@ -456,8 +499,15 @@ class Window(QWidget):
         if mode == "add":
             record = {}
             channels.append(record)
-        if mode != "remove" and not Editor(self, data, record).exec():
-            return
+        if mode != "remove":
+            if record is not None:
+                try:
+                    validate_schedule(record)
+                except ValueError as error:
+                    self.note.setText(f"Check the schedule in YAML. {error}")
+                    return
+            if not Editor(self, data, record).exec():
+                return
         if data != config.load(self.text):
             self.text = config.render(data)
             self.refresh()

@@ -15,6 +15,7 @@ from imageio_ffmpeg import get_ffmpeg_exe
 from PySide6.QtWidgets import QApplication
 from zookeeper.__main__ import Editor, Window, DEFAULT, apply_theme
 from zookeeper import config
+from zookeeper.schedule import BlockDialog, ScheduleDialog
 from zookeeper.discovery import parse_page, source_for
 
 
@@ -169,6 +170,66 @@ class Tests(unittest.TestCase):
         editor.tabs.setCurrentIndex(0)
         self.assertFalse(preview.clock.isActive())
         editor.reject()
+
+    def test_guide_schedule_roundtrip_and_preview(self):
+        app = QApplication.instance() or QApplication([])
+        data = config.load(Path("config.example.yaml").read_text())
+        channel = data["channels"][1]
+        editor = Editor(None, data, channel)
+        editor.tabs.setCurrentIndex(2)
+        editor.show()
+        self.addCleanup(editor.close)
+        editor.dst.setChecked(True)
+        editor.preview_day.setCurrentIndex(1)
+        schedule = ScheduleDialog(editor, {}, "America/New_York")
+        self.assertEqual(schedule.start.count(), 48)
+        event = BlockDialog(schedule, {})
+        event.title.setText("Penguins Eatin’")
+        event.description.setText("Lunch & a swim")
+        event.apply()
+        self.assertEqual(event.result(), 1)
+        schedule.blocks.append(event.block)
+        schedule.sleep.setChecked(True)
+        schedule.modes["playback"].setChecked(True)
+        schedule.apply()
+        self.assertEqual(schedule.result(), 1, schedule.status.text())
+        with patch("zookeeper.__main__.ScheduleDialog", return_value=schedule), \
+             patch.object(schedule, "exec", return_value=1):
+            editor.edit_schedule()
+        app.processEvents()
+        preview = editor.guide_preview.toPlainText()
+        self.assertIn("Penguins Eatin’", preview)
+        self.assertNotIn("Channel Offline", preview)
+        self.assertNotIn("guide_blocks", channel)
+        editor.apply()
+        self.assertEqual(editor.result(), 1, editor.status.text())
+        text = config.render(data)
+        saved = config.load(text)["channels"][1]
+        self.assertIs(saved["dayparts_dst_shift"], True)
+        self.assertEqual(saved["offline_hours"], dict(start="16:00", end="08:00", mode="playback"))
+        self.assertEqual(saved["guide_blocks"][0]["end"], "10:15")
+        self.assertIn("Lunch & a swim", text)
+        self.assertIn("# Select a specific camera", text)
+
+    def test_schedule_conflicts_cancellation_and_unknown_fields(self):
+        app = QApplication.instance() or QApplication([])
+        block = dict(title="Snack", start="10:00", end="10:15", extra="keep")
+        draft = dict(guide_blocks=[block])
+        dialog = ScheduleDialog(None, draft, "America/Denver")
+        dialog.blocks.append(block.copy())
+        dialog.apply()
+        self.assertIn("overlap", dialog.status.text())
+        dialog.refresh(1)
+        dialog.remove_block()
+        edit = BlockDialog(dialog, dialog.blocks[0])
+        edit.title.setText("Lunch")
+        edit.days["sat"].setChecked(False)
+        edit.apply()
+        self.assertEqual(edit.block["extra"], "keep")
+        self.assertEqual(len(edit.block["days"]), 6)
+        dialog.remove_block()
+        dialog.reject()
+        self.assertEqual(draft["guide_blocks"][0]["title"], "Snack")
 
     def test_lineup(self):
         app = QApplication.instance() or QApplication([])
