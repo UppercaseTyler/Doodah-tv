@@ -397,7 +397,7 @@ does not grant rights to that content or software.
 
 ## Zookeeper desktop editor
 
-Zookeeper **v0.2.0** is an optional local editor for Doodah's YAML files. From the repository
+Zookeeper **v0.3.0** is an optional local editor for Doodah's YAML files. From the repository
 root on macOS, set up Python 3.12 and run:
 
 ```sh
@@ -418,7 +418,11 @@ Set the host to an address your bridge can reach before using it.
    references. Choose a candidate from the dropdown to populate the editor.
    Switching candidates replaces the camera URL and Ozolio settings.
    JavaScript-only players and nested pages can require a direct link.
-   Prefer stable provider links over temporary signed playlists.
+   Prefer stable provider links over temporary signed playlists. For CamStreamer
+   cameras that redirect to YouTube, keep the camera-specific `/redirect/` link.
+   Discovery also recognizes matching `/embed/` links. The existing YouTube
+   extractor follows the redirect on each tune. Test the view during camera
+   hours. A broadcast change may require retuning an existing viewer.
 3. **Test & preview frame** uses Doodah's provider and FFmpeg to decode one
    still. Check for slates and replay labels. This does not verify live status,
    audio or downstream playback. When YouTube reports a private, offline,
@@ -451,7 +455,8 @@ scheduled playback breaks are skipped. Guide-only offline hours still allow
 a check. Each preview has a 45-second limit. Times include local extraction
 and frame decoding. A successful frame may still show an offline slate or
 replay. **Cancel checks** stops the current worker and keeps completed rows
-visible. Select a row for details, or use **Edit selected** after the run to
+visible. Select a row for details. **Retest selected** repeats just that check
+and replaces its result. Use **Edit selected** after the run to
 open that channel. Closing the results discards the checks. Nothing is saved
 or deployed by running checks.
 
@@ -467,7 +472,7 @@ After the desktop setup above, run these commands on a Mac:
 zookeeper/mac/build.sh
 ```
 
-Double-click `output/mac/0.2.0/Zookeeper.app`. Use Open to select a YAML file.
+Double-click `output/mac/0.3.0/Zookeeper.app`. Use Open to select a YAML file.
 If a config.yaml sits beside the app, it opens automatically. The build
 includes Python, Qt, FFmpeg, yt-dlp and the repository logos. It excludes
 your private YAML. Custom local logos added after the build require a rebuild

@@ -60,6 +60,17 @@ class Tests(unittest.TestCase):
         self.assertIn("https://example.org/a.m3u8?x=1&y=2", [i["url"] for i in items])
         self.assertEqual(source_for("https://notyoutube.com/"), "")
 
+    def test_stable_camera_redirect(self):
+        from zookeeper.discovery import discover
+        link = "https://camstreamer.com/redirect/Camera_1"
+        self.assertEqual(source_for(link), "youtube")
+        self.assertEqual(source_for("https://fakecamstreamer.com/redirect/Camera_1"), "")
+        self.assertEqual(source_for("https://camstreamer.com/other/Camera_1"), "")
+        self.assertEqual(discover(link)[0]["url"], link)
+        page = f'<h2>Indoor</h2><a href="{link}">Watch</a><iframe src="{link.replace("redirect", "embed")}"></iframe>'
+        self.assertEqual(parse_page("https://example.org", page),
+                         [dict(name="Indoor", source="youtube", url=link)])
+
     def test_camera_card_headings(self):
         cards = "".join(
             f'<div><iframe title="Ozolio Media Player" src="https://relay.ozolio.com/?oid=EMB_{i}"></iframe>'
@@ -411,6 +422,21 @@ class Tests(unittest.TestCase):
                     self.assertEqual((dialog.failed, dialog.decoded, dialog.progress.value()), (1, 1, 2))
                     self.assertFalse(dialog.results.item(1).icon().isNull())
                     self.assertTrue(dialog.edit.isEnabled())
+                    dialog.results.setCurrentRow(0)
+                    (base / "missing.m3u8").write_bytes((base / "second.m3u8").read_bytes())
+                    dialog.retry.click()
+                    self.assertFalse(dialog.retry.isEnabled())
+                    end = time.monotonic() + 15
+                    while dialog.timer.isActive() and time.monotonic() < end:
+                        app.processEvents()
+                        time.sleep(.02)
+                    self.assertEqual(dialog.outcomes, ["decoded", "decoded"])
+                    self.assertEqual((dialog.decoded, dialog.failed, dialog.progress.value()), (2, 0, 2))
+                    self.assertTrue(dialog.retry.isEnabled())
+                    dialog.retry.click()
+                    dialog.cancel.click()
+                    self.assertEqual(dialog.outcomes, [None, "decoded"])
+                    self.assertIsNone(dialog.job)
                     editor.apply()
                     self.assertEqual(editor.result(), 1, editor.status.text())
                     self.assertEqual(channel["name"], "Second")

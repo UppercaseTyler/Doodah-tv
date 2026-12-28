@@ -7,8 +7,15 @@ import requests
 from bs4 import BeautifulSoup
 
 
+def camera_redirect(parts):
+    return (parts.hostname in ("camstreamer.com", "www.camstreamer.com")
+            and re.fullmatch(r"/(?:redirect|embed)/[A-Za-z0-9_-]+/?", parts.path))
+
+
 def source_for(url):
     parts = urlsplit(url)
+    if camera_redirect(parts):
+        return "youtube"
     host = parts.hostname or ""
     for domain in ("youtube.com", "youtube-nocookie.com", "youtu.be", "ozolio.com"):
         if host == domain or host.endswith("." + domain):
@@ -27,7 +34,10 @@ def camera(url, page, title=""):
     item = dict(source=source, url=url, name=title.strip()[:100])
     if source == "youtube":
         path = parts.path.strip("/")
-        if path == "embed/live_stream" and query.get("channel"):
+        if camera_redirect(parts):
+            # Preserve the camera link across broadcast changes. yt-dlp follows it at tune time.
+            item["url"] = parts._replace(path=parts.path.replace("/embed/", "/redirect/")).geturl()
+        elif path == "embed/live_stream" and query.get("channel"):
             item["url"] = "https://www.youtube.com/channel/" + query["channel"][0] + "/live"
         elif path.startswith(("embed/", "live/")) or parts.hostname == "youtu.be":
             item["url"] = "https://www.youtube.com/watch?v=" + path.split("/")[-1]

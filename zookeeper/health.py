@@ -22,6 +22,8 @@ class LineupCheck(QDialog):
         self.channels = channels
         self.job = None
         self.index = self.decoded = self.skipped = self.failed = 0
+        self.outcomes = [None] * len(channels)
+        self.single = False
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.step)
         layout = QVBoxLayout(self)
@@ -59,6 +61,12 @@ class LineupCheck(QDialog):
         self.edit.setEnabled(False)
         self.edit.clicked.connect(self.accept)
         buttons.addWidget(self.edit)
+        self.retry = QPushButton("Retest selected")
+        self.retry.setObjectName("accent")
+        self.retry.setAutoDefault(False)
+        self.retry.setEnabled(False)
+        self.retry.clicked.connect(self.retest)
+        buttons.addWidget(self.retry)
         buttons.addStretch()
         self.cancel = QPushButton("Close")
         self.cancel.setAutoDefault(False)
@@ -90,6 +98,27 @@ class LineupCheck(QDialog):
         self.timer.start(100)
         self.step()
 
+    def retest(self):
+        index = self.results.currentRow()
+        if self.timer.isActive() or index < 0:
+            return
+        self.index = index
+        self.single = True
+        self.retry.setEnabled(False)
+        self.edit.setEnabled(False)
+        self.cancel.setText("Cancel retest")
+        self.results.item(index).setIcon(QIcon())
+        self.outcomes[index] = None
+        self.count_results()
+        self.timer.start(100)
+        self.step()
+
+    def count_results(self):
+        self.decoded = self.outcomes.count("decoded")
+        self.skipped = self.outcomes.count("skipped")
+        self.failed = self.outcomes.count("failed")
+        self.progress.setValue(len(self.channels) - self.outcomes.count(None))
+
     def step(self):
         if not self.timer.isActive():
             return
@@ -104,7 +133,7 @@ class LineupCheck(QDialog):
             if code == 0 and frame.loadFromData(data):
                 self.results.item(self.index).setIcon(QIcon(frame.scaled(
                     88, 50, Qt.KeepAspectRatio, Qt.SmoothTransformation)))
-                self.decoded += 1
+                self.outcomes[self.index] = "decoded"
                 self.row(self.index, f"Frame decoded · {elapsed:.1f}s",
                          "Check the image for a replay or offline slate. A frame cannot verify live status or audio.")
             else:
@@ -137,17 +166,20 @@ class LineupCheck(QDialog):
                 self.failure("Check the channel settings and schedule.")
             except OSError:
                 self.failure("Could not start the preview worker.")
+        self.count_results()
+        if self.single:
+            self.finish("Retested")
+            return
         self.index += 1
-        self.progress.setValue(self.index)
         if self.index == len(self.channels):
             self.finish("Complete")
 
     def skip(self, label):
-        self.skipped += 1
+        self.outcomes[self.index] = "skipped"
         self.row(self.index, label, "Skipped. No camera request was made.")
 
     def failure(self, message):
-        self.failed += 1
+        self.outcomes[self.index] = "failed"
         self.row(self.index, message.split(".")[0], message)
 
     def finish(self, state):
@@ -155,12 +187,14 @@ class LineupCheck(QDialog):
         if self.job:
             self.job.stop()
             self.job = None
-        for i in range(self.index, len(self.channels)):
-            self.row(i, "Not checked", "The check was cancelled.")
+        for i, outcome in enumerate(self.outcomes):
+            if outcome is None:
+                self.row(i, "Not checked", "The check was cancelled.")
         self.summary.setText(f"{state}   ·   Decoded {self.decoded}   ·   Review {self.failed}"
-                             f"   ·   Skipped {self.skipped}   ·   Unchecked {len(self.channels) - self.index}")
+                             f"   ·   Skipped {self.skipped}   ·   Unchecked {self.outcomes.count(None)}")
         self.cancel.setText("Close")
         self.edit.setEnabled(True)
+        self.retry.setEnabled(True)
 
     def close_or_cancel(self):
         if self.timer.isActive():
