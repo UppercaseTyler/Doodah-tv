@@ -421,7 +421,12 @@ Set the host to an address your bridge can reach before using it.
    Prefer stable provider links over temporary signed playlists.
 3. **Test & preview frame** uses Doodah's provider and FFmpeg to decode one
    still. Check for slates and replay labels. This does not verify live status,
-   audio or downstream playback. The app uses system FFmpeg when available,
+   audio or downstream playback. When YouTube reports a private, offline,
+   scheduled, ended or recorded broadcast, the editor explains what to check.
+   A private result can be temporary. Retry during camera hours before changing
+   the URL. A failed lookup and a failed frame decode have separate messages.
+   Testing does not edit the channel or change server playback.
+   The app uses system FFmpeg when available,
    otherwise the imageio-ffmpeg binary. YouTube may require Deno on PATH.
    The lineup automatically fetches visible remote logos once per open file
    (12 seconds and 4 MB maximum per logo). Missing or failed thumbnails show

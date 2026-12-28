@@ -20,6 +20,33 @@ from zookeeper.discovery import parse_page, source_for
 
 
 class Tests(unittest.TestCase):
+    def test_preview_diagnostics(self):
+        from zookeeper.diagnostics import Issue, MESSAGES
+        from zookeeper.worker import preview
+        channel = dict(source="youtube", url="https://example.org/?signature=secret",
+                       name="Test", number=103)
+        before = channel.copy()
+        with patch("providers.youtube.subprocess.run") as run:
+            for text, expected in [("Private video", Issue.PRIVATE),
+                                   ("This live event will begin in 2 hours", Issue.UPCOMING),
+                                   ("This live stream recording is not available", Issue.ENDED),
+                                   ("This live event is offline", Issue.OFFLINE),
+                                   ("Members-only content", Issue.RESTRICTED),
+                                   ("Video unavailable", Issue.RESOLUTION)]:
+                with self.subTest(text=text):
+                    run.side_effect = subprocess.CalledProcessError(
+                        1, ["yt-dlp"], stderr=f"WARNING: Private video\nERROR: {text} {channel['url']}")
+                    with self.assertRaises(SystemExit) as result:
+                        preview(channel)
+                    self.assertEqual(result.exception.code, expected)
+                    self.assertNotIn("secret", MESSAGES[expected])
+            run.side_effect = subprocess.TimeoutExpired(["yt-dlp"], 25)
+            with self.assertRaises(SystemExit) as result:
+                preview(channel)
+            self.assertEqual(result.exception.code, Issue.TIMEOUT)
+        self.assertEqual(channel, before)
+        self.assertEqual(set(Issue), set(MESSAGES))
+
     def test_discovery(self):
         page = "https://example.org/cams"
         items = parse_page(page, """
@@ -291,8 +318,16 @@ class Tests(unittest.TestCase):
                     self.assertEqual(editor.cameras.count(), 3, editor.status.text())
                     editor.select(1)
                     editor.select(2)
+                    before = channel.copy()
+                    editor.url.setText(url + "missing.m3u8")
                     editor.test()
                     wait()
+                    self.assertIn("Could not decode", editor.status.text())
+                    self.assertEqual(channel, before)
+                    editor.url.setText(url + "second.m3u8")
+                    editor.test()
+                    wait()
+                    self.assertEqual(channel, before)
                     self.assertFalse(editor.frame.pixmap().isNull(), editor.status.text())
                     editor.apply()
                     self.assertEqual(editor.result(), 1, editor.status.text())

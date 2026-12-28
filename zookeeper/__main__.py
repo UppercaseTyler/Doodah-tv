@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from zookeeper import __version__, config
+from zookeeper.diagnostics import Issue, MESSAGES
 from zookeeper.lineup import Lineup
 from zookeeper.preview import GuidePreview
 from zookeeper.schedule import ScheduleDialog
@@ -308,8 +309,9 @@ class Editor(QDialog):
         self.output.seek(0)
         result = self.output.read() if code == 0 else b""
         self.stop()
-        if code == 20 and self.action == "preview":
-            self.status.setText("Ozolio offered no HLS or MJPEG video. Try another camera or check again later.")
+        if self.action == "preview" and not result:
+            issue = Issue.TIMEOUT if code is None else code
+            self.status.setText(MESSAGES.get(issue, "Camera test failed. Check the link and try again."))
         elif not result:
             self.status.setText("Timed out." if code is None else "No result. Check the URL, source and network connection.")
         elif self.action == "discover":

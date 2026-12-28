@@ -67,8 +67,33 @@ def select_hls_rendition(content: str, manifest_url: str) -> Optional[str]:
     return selected.dumps()
 
 
+class BroadcastUnavailable(RuntimeError):
+    """A provider-reported status, safe to pass to an interactive preview."""
+
+    def __init__(self, status):
+        self.status = status
+        super().__init__(status)
+
+
+def _preview_error(stderr):
+    # Ignore warnings and echoed links. Never pass extractor text to the UI.
+    lines = (stderr or "").lower().splitlines()
+    errors = [line for line in lines if line.startswith("error:")]
+    detail = " ".join(word for line in (errors or lines) if not line.startswith("warning:")
+                      for word in line.split() if "://" not in word)
+    for status, phrases in (
+        ("private", ("private video", "video is private")),
+        ("upcoming", ("will begin", "scheduled for", "premieres in", "will premiere")),
+        ("ended", ("live event has ended", "live stream has ended", "recording is not available")),
+        ("offline", ("is offline", "not currently live")),
+        ("restricted", ("members-only", "members only", "sign in", "not available in your country")),
+    ):
+        if any(phrase in detail for phrase in phrases):
+            raise BroadcastUnavailable(status)
+
+
 class YouTubeProvider(Provider):
-    def resolve(self, channel: dict) -> ResolvedStream:
+    def resolve(self, channel: dict, *, preview=False) -> ResolvedStream:
         selectors = [
             "best[protocol^=m3u8]/bestvideo[protocol^=m3u8]",
             "bestvideo[protocol^=m3u8]",
@@ -85,6 +110,7 @@ class YouTubeProvider(Provider):
                         "ejs:github",
                         "-f",
                         selector,
+                        *(["--no-playlist", "--print", "%(live_status)s"] if preview else []),
                         "--print",
                         "%(manifest_url)s",
                         channel["url"],
@@ -97,11 +123,18 @@ class YouTubeProvider(Provider):
             except subprocess.TimeoutExpired as error:
                 raise RuntimeError("YouTube extraction timed out") from error
             except subprocess.CalledProcessError as error:
+                if preview:
+                    _preview_error(error.stderr)
                 detail = error.stderr.strip() or str(error)
                 errors.append(f"{selector}: {detail}")
                 break
 
             output_lines = result.stdout.strip().splitlines()
+            if preview and len(output_lines) >= 2:
+                status = {"is_upcoming": "upcoming", "was_live": "ended",
+                          "post_live": "ended", "not_live": "recording"}.get(output_lines[-2])
+                if status:
+                    raise BroadcastUnavailable(status)
             stream_url = output_lines[-1] if output_lines else ""
 
             if stream_url and stream_url != "NA":

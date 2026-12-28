@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import sys
 
+from zookeeper.diagnostics import Issue
 from zookeeper.discovery import discover, fetch
 
 
@@ -11,7 +12,26 @@ def preview(channel):
     import m3u8
     from main import PROVIDERS
 
-    stream = PROVIDERS[channel["source"]].resolve(channel)
+    from providers.youtube import BroadcastUnavailable
+    from requests.exceptions import Timeout
+
+    provider = PROVIDERS[channel["source"]]
+    try:
+        if channel["source"] == "youtube":
+            stream = provider.resolve(channel, preview=True)
+        else:
+            stream = provider.resolve(channel)
+    except BroadcastUnavailable as exc:
+        raise SystemExit(Issue[exc.status.upper()]) from None
+    except FileNotFoundError:
+        raise SystemExit(Issue.TOOL) from None
+    except Exception as exc:
+        if isinstance(exc, Timeout) or isinstance(exc.__cause__, subprocess.TimeoutExpired):
+            raise SystemExit(Issue.TIMEOUT) from None
+        if str(exc) == "No supported HLS or MJPEG output found":
+            raise SystemExit(Issue.UNSUPPORTED) from None
+        raise SystemExit(Issue.RESOLUTION) from None
+
     binary = shutil.which("ffmpeg")
     if not binary:
         from imageio_ffmpeg import get_ffmpeg_exe
@@ -38,10 +58,14 @@ def run():
     else:
         try:
             result = preview(value)
-        except ValueError as exc:
-            if str(exc) == "No supported HLS or MJPEG output found":
-                sys.exit(20)
-            raise
+        except subprocess.TimeoutExpired:
+            sys.exit(Issue.TIMEOUT)
+        except (FileNotFoundError, ImportError, RuntimeError):
+            sys.exit(Issue.TOOL)
+        except Exception:
+            sys.exit(Issue.DECODE)
+        if not result:
+            sys.exit(Issue.DECODE)
     sys.stdout.buffer.write(result)
 
 

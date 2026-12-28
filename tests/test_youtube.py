@@ -102,6 +102,28 @@ class ProviderAndServerTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Private video"):
             YouTubeProvider().resolve(CHANNEL)
 
+    @patch("providers.youtube.subprocess.run")
+    def test_preview_classifies_broadcast_without_fetching_another_manifest(self, run):
+        from providers.youtube import BroadcastUnavailable
+        for state, expected in [("was_live", "ended"), ("post_live", "ended"),
+                                ("not_live", "recording"), ("is_upcoming", "upcoming")]:
+            with self.subTest(state=state):
+                run.return_value = Mock(stdout=f"{state}\n{URL}\n")
+                with self.assertRaises(BroadcastUnavailable) as error:
+                    YouTubeProvider().resolve(CHANNEL, preview=True)
+                self.assertEqual(error.exception.status, expected)
+                self.assertIn("--no-playlist", run.call_args.args[0])
+        self.assertEqual(run.call_count, 4)
+
+    @patch("providers.youtube.read_manifest", return_value=(MASTER, URL))
+    @patch("providers.youtube.subprocess.run")
+    def test_preview_live_uses_existing_selection(self, run, get):
+        run.return_value = Mock(stdout=f"is_live\n{URL}\n")
+        stream = YouTubeProvider().resolve(CHANNEL, preview=True)
+        self.assertIn("video/720.m3u8", stream.hls_manifest)
+        run.assert_called_once()
+        get.assert_called_once_with(URL)
+
     def handler(self):
         handler = object.__new__(DoodahRequestHandler)
         handler.wfile = io.BytesIO()
