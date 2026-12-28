@@ -445,6 +445,16 @@ Set the host to an address your bridge can reach before using it.
    replacement. Keep these files private. Restart Doodah separately and
    refresh your bridge and guide as needed. Zookeeper never deploys changes.
 
+**Check Lineup** tests the full draft, even when the list is filtered.
+Press **Start checks** to request one camera at a time. Disabled channels and
+scheduled playback breaks are skipped. Guide-only offline hours still allow
+a check. Each preview has a 45-second limit. Times include local extraction
+and frame decoding. A successful frame may still show an offline slate or
+replay. **Cancel checks** stops the current worker and keeps completed rows
+visible. Select a row for details, or use **Edit selected** after the run to
+open that channel. Closing the results discards the checks. Nothing is saved
+or deployed by running checks.
+
 Run desktop tests separately with `.venv/bin/python -m unittest zookeeper.test_zookeeper`.
 The preview test serves a synthetic camera on loopback for the duration of the test.
 

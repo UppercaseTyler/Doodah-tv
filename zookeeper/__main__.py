@@ -1,12 +1,7 @@
 import difflib
 import json
-import os
 from pathlib import Path
-import signal
-import subprocess
 import sys
-import tempfile
-import time
 from zoneinfo import available_timezones
 
 from PySide6.QtCore import Qt, QTimer
@@ -19,6 +14,8 @@ from PySide6.QtWidgets import (
 
 from zookeeper import __version__, config
 from zookeeper.diagnostics import Issue, MESSAGES
+from zookeeper.jobs import WorkerJob
+from zookeeper.health import LineupCheck
 from zookeeper.lineup import Lineup
 from zookeeper.preview import GuidePreview
 from zookeeper.schedule import ScheduleDialog
@@ -259,25 +256,12 @@ class Editor(QDialog):
                 raise ValueError("Enter an HTTP(S) URL.")
             if isinstance(value, dict) and not config.web_url(value.get("server", url)):
                 raise ValueError("Check the relay URL.")
-            self.output = tempfile.TemporaryFile()
-            env = os.environ.copy()
-            if getattr(sys, "frozen", False):
-                env["ZOOKEEPER_EXECUTABLE"] = sys.executable
-                command = [sys.executable, "--worker"]
-            else:
-                env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
-                command = [sys.executable, "-m", "zookeeper.worker"]
-            self.job = subprocess.Popen(command,
-                                        stdin=subprocess.PIPE, stdout=self.output,
-                                        stderr=subprocess.DEVNULL, start_new_session=True, env=env)
-            self.job.stdin.write(json.dumps([action, value]).encode())
-            self.job.stdin.close()
+            self.job = WorkerJob(action, value)
         except (OSError, ValueError) as exc:
             self.stop()
             self.status.setText(str(exc))
             return
         self.action = action
-        self.deadline = time.monotonic() + (45 if action == "preview" else 15)
         self.tabs.setEnabled(False)
         self.box.button(QDialogButtonBox.Ok).setEnabled(False)
         self.status.setText("Working… Cancel closes the editor and stops the request.")
@@ -287,28 +271,20 @@ class Editor(QDialog):
     def stop(self):
         self.timer.stop()
         if self.job:
-            if self.job.poll() is None:
-                if os.name == "posix":
-                    try:
-                        os.killpg(self.job.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                else:
-                    self.job.kill()
-                self.job.wait(timeout=2)
+            self.job.stop()
             self.job = None
-        if hasattr(self, "output"):
-            self.output.close()
 
     def poll(self):
-        code = self.job.poll()
-        if code is None and time.monotonic() < self.deadline:
+        if not self.job:
             return
+        outcome = self.job.poll()
+        if outcome is None:
+            return
+        code, result = outcome
+        self.timer.stop()
+        self.job = None
         self.tabs.setEnabled(True)
         self.box.button(QDialogButtonBox.Ok).setEnabled(True)
-        self.output.seek(0)
-        result = self.output.read() if code == 0 else b""
-        self.stop()
         if self.action == "preview" and not result:
             issue = Issue.TIMEOUT if code is None else code
             self.status.setText(MESSAGES.get(issue, "Camera test failed. Check the link and try again."))
@@ -406,6 +382,7 @@ class Window(QWidget):
         layout.addLayout(toolbar)
         button(toolbar, "New file", lambda: self.open_file(None))
         button(toolbar, "Open…", self.browse)
+        button(toolbar, "Check Lineup", self.check_lineup)
         button(toolbar, "Server settings", lambda: self.edit("settings"))
         button(toolbar, "Review & save…", self.review)
         self.search = QLineEdit()
@@ -513,6 +490,18 @@ class Window(QWidget):
         if data != config.load(self.text):
             self.text = config.render(data)
             self.refresh()
+
+    def check_lineup(self):
+        channels = config.load(self.text)["channels"]
+        if not channels:
+            self.note.setText("Add a channel first.")
+            return
+        dialog = LineupCheck(self, channels)
+        if dialog.exec():
+            self.search.clear()
+            self.list.setCurrentRow(dialog.results.currentRow())
+            self.edit("edit")
+        dialog.deleteLater()
 
     def review(self):
         try:

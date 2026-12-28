@@ -273,6 +273,76 @@ class Tests(unittest.TestCase):
         self.assertFalse(logos.logo("melbourne-zoo.png")[1])
         self.assertIs(logos.logo("missing.png"), logos.fallback)
 
+    def test_lineup_check_skips_and_cancels(self):
+        from zookeeper.health import LineupCheck
+        from zookeeper.diagnostics import Issue
+        from datetime import datetime, timedelta, timezone
+        app = QApplication.instance() or QApplication([])
+        base = dict(name="Zoo", url="https://example.org/stream?secret=test", source="hls")
+        channels = [dict(base, number=n) for n in range(6, 11)]
+        channels[0]["enabled"] = False
+        channels[1]["offline_hours"] = dict(start="12:00", end="15:00", mode="both")
+        channels[2]["offline_hours"] = dict(start="12:00", end="15:00", mode="guide")
+        now = datetime.now(timezone.utc)
+        before = repr(channels)
+        check = LineupCheck(None, channels)
+        with patch("zookeeper.health.WorkerJob") as job, patch(
+                "zookeeper.health.playback_window",
+                side_effect=[(now - timedelta(hours=1), now + timedelta(hours=1)), None, None]):
+            check.begin()
+            check.step()
+            job.assert_not_called()
+            check.step()
+            job.return_value.started = time.monotonic()
+            job.return_value.poll.return_value = (Issue.PRIVATE, b"")
+            check.step()
+            self.assertIn("Private", check.results.item(2).text())
+            self.assertNotIn("secret", check.results.item(2).text())
+            check.step()
+            check.cancel.click()
+            check.step()
+            self.assertEqual(job.call_count, 2)
+            job.return_value.stop.assert_called_once()
+            self.assertEqual((check.skipped, check.failed, check.index), (2, 1, 3))
+            self.assertFalse(check.timer.isActive())
+            self.assertIn("Not checked", check.results.item(4).text())
+            self.assertEqual(before, repr(channels))
+
+    def test_lineup_result_opens_correct_draft(self):
+        app = QApplication.instance() or QApplication([])
+        window = Window(None)
+        data = config.load(DEFAULT)
+        data["channels"] = [dict(name=name, number=i, source="hls", url="https://example.org")
+                            for i, name in enumerate(("North", "South"), 1)]
+        window.text = config.render(data)
+        window.search.setText("North")
+        with patch("zookeeper.__main__.LineupCheck") as dialog, patch.object(window, "edit") as edit:
+            dialog.return_value.exec.return_value = 1
+            dialog.return_value.results.currentRow.return_value = 1
+            window.check_lineup()
+            self.assertEqual(len(dialog.call_args.args[1]), 2)
+            edit.assert_called_once_with("edit")
+            self.assertIn("South", window.list.currentItem().text())
+            self.assertEqual(config.load(window.text), data)
+
+    def test_lineup_timeout_and_close(self):
+        from zookeeper.health import LineupCheck
+        app = QApplication.instance() or QApplication([])
+        for close in (False, True):
+            dialog = LineupCheck(None, [dict(number=1, name="Zoo", source="hls",
+                                             url="https://example.invalid/test.m3u8")])
+            dialog.begin()
+            job = dialog.job
+            if close:
+                dialog.reject()
+            else:
+                job.deadline = 0
+                dialog.step()
+                self.assertIn("timed out", dialog.results.item(0).text())
+            self.assertIsNotNone(job.process.poll())
+            self.assertTrue(job.output.closed)
+            self.assertFalse(dialog.timer.isActive())
+
     def test_editor(self):
         app = QApplication.instance() or QApplication([])
         apply_theme(app)
@@ -329,6 +399,18 @@ class Tests(unittest.TestCase):
                     wait()
                     self.assertEqual(channel, before)
                     self.assertFalse(editor.frame.pixmap().isNull(), editor.status.text())
+                    from zookeeper.health import LineupCheck
+                    checks = [dict(number=i, name="Test", source="hls", url=url + name)
+                              for i, name in enumerate(("missing.m3u8", "second.m3u8"), 1)]
+                    dialog = LineupCheck(window, checks)
+                    dialog.begin()
+                    end = time.monotonic() + 25
+                    while dialog.timer.isActive() and time.monotonic() < end:
+                        app.processEvents()
+                        time.sleep(.02)
+                    self.assertEqual((dialog.failed, dialog.decoded, dialog.progress.value()), (1, 1, 2))
+                    self.assertFalse(dialog.results.item(1).icon().isNull())
+                    self.assertTrue(dialog.edit.isEnabled())
                     editor.apply()
                     self.assertEqual(editor.result(), 1, editor.status.text())
                     self.assertEqual(channel["name"], "Second")
