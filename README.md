@@ -357,6 +357,13 @@ See `architecture.md` for the design principles and internal component responsib
 4. If your bridge manages the guide, regenerate its guide/XEPG.
 5. Refresh the Plex guide.
 
+### A channel resolves quickly but takes a long time to start
+
+Compare Doodah's response time with the bridge's buffer-ready time. Very
+low-bitrate streams can take longer to fill a fixed byte buffer. See the
+[Toledo case study and rollback steps](docs/toledo-startup.md) before
+changing any profile. The workaround adds local traffic during playback.
+
 ### Resolving the wrong video (or no video) from Ozolio
 
 If an Ozolio page contains multiple embedded cameras, add the camera's object ID to your channel configuration:
@@ -449,6 +456,8 @@ Set the host to an address your bridge can reach before using it.
    replacement. Keep these files private. Restart Doodah separately and
    refresh your bridge and guide as needed. Zookeeper never deploys changes.
 
+### Check a lineup
+
 **Check Lineup** tests the full draft, even when the list is filtered.
 Press **Start checks** to request one camera at a time. Disabled channels and
 scheduled playback breaks are skipped. Guide-only offline hours still allow
@@ -480,6 +489,8 @@ to appear in this copy. YouTube may require a separate Deno installation.
 This is an ad hoc signed local build for the build Mac's architecture.
 It has no Apple notarization. Keep configs outside the generated app and
 build directories, which are replaced on rebuild.
+
+See the [project backlog](docs/backlog.md) for outstanding checks and deferred work.
 
 ### Limitations and possible follow-ups
 

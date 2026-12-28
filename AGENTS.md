@@ -11,6 +11,10 @@ that make that everyday experience dependable and easy to understand.
 
 - Keep Doodah lightweight. Prefer direct upstream media delivery; avoid adding
   continuous polling, transcoding, or background workers without a concrete need.
+- Before adding automation, compare the recurring cost of the problem with
+  the cost of the fix. A rare URL change can be a manual editor task. Prefer
+  a stable operator link when tested. Avoid broad searches, guessed matches
+  and automatic replacements.
 - Solve observed problems with small components and explicit configuration.
   Do not build speculative frameworks, a media library server, or a general
   monitoring or scheduling platform.
@@ -106,6 +110,15 @@ when documentation disagrees and flag discrepancies.
   selection in the shared providers. Preserve manual source selection and
   distinguish candidates from decoded frames. Use the bounded worker for
   on-demand preview. Never execute page scripts or expose signed URLs in errors.
+- Keep Check Lineup user-initiated and sequential. Check the whole draft,
+  including filtered rows. Skip disabled channels and active playback
+  closures. Guide-only closures still permit a check. Never save a change
+  as a side effect of checking, cancelling or retesting.
+- Use the shared bounded worker in `zookeeper/jobs.py` and fixed diagnostics
+  in `zookeeper/diagnostics.py`. Preserve completed rows on cancellation.
+  Retest only the selected row. Exercise timeouts, worker cleanup, a failed
+  check followed by success, and the packaged worker after packaging changes.
+  An overnight private result can be temporary. A decoded frame can be a slate.
 - Reuse `guide.py` for draft previews. Thumbnail fallback in the desktop
   lineup is independent of the M3U and XMLTV logo rules.
 - Run `.venv/bin/python -m unittest zookeeper.test_zookeeper` as well as the
@@ -210,6 +223,9 @@ bytes alone does not prove that a channel plays correctly.
   and guide, refresh the bridge source, create the intended lineup entries,
   and enable the corresponding Plex mappings and guide import as applicable.
   Preserve all existing mappings, including the separate OTA tuner.
+- When migrating the bridge, review [the Toledo profile](docs/toledo-startup.md).
+  Keep its padding settings off the global profile. Verify channel identities,
+  both tuner mappings and actual decoded media after restoration.
 - Finish with a concise report: deployed channels/behavior, what was verified,
   any remaining client check or limitation, and whether changes were committed,
   pushed, pulled, and actually deployed. Do not use those terms interchangeably.

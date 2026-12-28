@@ -313,6 +313,25 @@ or claim the shared MJPEG encoder. Live HLS still flows directly upstream.
 A bridge may exhaust its retry budget. A direct player may stop. Playback
 after redirect is invisible to Doodah. See the [bridge tests and limitations](docs/sleeping-giraffe-recovery.md).
 
+## Desktop camera checks
+
+Zookeeper reads the staged draft on demand. Its editor and lineup check
+share `zookeeper/jobs.py`, which launches a short-lived worker and bounds
+preview time to 45 seconds. The lineup runs one worker at a time. It
+consults `channel_schedule.playback_window` before each enabled camera,
+including retests. Manual editor preview can still test a source directly.
+
+The worker returns a JPEG or a fixed exit code. The UI maps codes to safe
+messages without displaying extractor output. YouTube preview asks for
+broadcast status in the existing extraction. Ordinary server tunes retain
+their existing selection rules. Discovery keeps camera-specific CamStreamer
+redirects so the extractor can follow them at tune time. No lineup scan
+runs in the server. Preview time includes local decoding and excludes the
+bridge, Plex and the viewer's device.
+
+Bridge-specific tuning belongs in operator documentation. See the
+[Toledo startup notes](docs/toledo-startup.md) for an example.
+
 ## Configuration
 
 Channel configuration should remain readable without requiring a UI.
