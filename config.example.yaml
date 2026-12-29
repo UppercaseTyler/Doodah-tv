@@ -3,65 +3,11 @@
 server:
   bind: 0.0.0.0
   # Address reachable by your clients/bridge, not the container's bind address.
-  host: 192.168.1.100
+  host: localhost
   port: 8090
   # Experimental. Requires a bridge that reopens /channel/<number> at HLS end.
   automatic_recovery: false
 
-# Keep channel numbers unique. Supported sources: hls, youtube, ozolio.
-# Replace the example URLs/object IDs before enabling a channel.
-channels:
-  # Simple is the default when guide_style is omitted or empty.
-  - name: Example Live Camera
-    number: 101
-    enabled: false
-    source: hls
-    url: https://example.com/live/playlist.m3u8
-    guide_style: simple
-    guide_description: Live view from an example camera.
-
-  - name: Example Zoo Camera
-    number: 102
-    enabled: false
-    source: ozolio
-    url: https://example.com/zoo/live
-    # Select a specific camera when the page contains multiple Ozolio embeds.
-    object: EMB_REPLACE_ME
-    guide_style: dayparts
-    dayparts_name: the Example Zoo
-    dayparts_theme: standard
-    timezone: America/New_York
-    # Optional. Shift only Dayparts one hour earlier during daylight saving time.
-    dayparts_dst_shift: false
-    guide_description: Live view from the Example Zoo.
-    # Optional for either style. Quote all times and use the 24-hour clock.
-    # guide_blocks:
-    #   - title: Penguins Eatin’
-    #     start: "10:00"
-    #     end: "10:15"
-    #     description: Join the keepers for the morning penguin feeding.
-    #     days: [mon, tue, wed, thu, fri]  # Omit for every day.
-    # offline_hours:
-    #   start: "16:00"
-    #   end: "08:00"
-    #   mode: both  # guide | playback | both
-    #   timezone: America/New_York  # Omit to follow the camera.
-
-# Dayparts use Overnight (22:00–07:00), Morning (07:00–11:00),
-# Midday (11:00–15:00), Afternoon (15:00–18:00), Evening (18:00–20:00),
-# and Twilight (20:00–22:00), in the channel's timezone.
-# dayparts_name defaults to the channel name.
-# dayparts_theme: standard | fantasy | poetic | aquarium | bananas | random
-# Theme defaults to standard. Random chooses standard/fantasy/poetic using
-# a stable hash of the date, channel number, and daypart.
-# timezone defaults to America/New_York.
-# Invalid guide styles, themes, and unknown timezones warn and fall back.
-# guide_description applies to both guide styles.
-# Optional per-channel logo: filename under assets/logos/ or a full HTTP(S) URL.
-# Example: logo: toledo-zoo.png
-# Missing/blank logo or a missing local file uses the HTTPS Doodah logo on GitHub.
-# Explicit doodah-logo.png also uses that HTTPS URL. Custom local files use HTTP;
-# use an HTTPS URL for custom zoo logos in clients such as Plex Web.
-# Remote URLs are used as supplied; unreachable remote images cannot fall back.
-# YouTube example URL: https://www.youtube.com/watch?v=REPLACE_ME
-# Ozolio also accepts embed URLs or Explore URLs instead of a host page.
+# Add your own channels in Zookeeper or replace [] with a YAML list.
+# See README.md for provider, logo and schedule examples.
+channels: []

@@ -94,7 +94,7 @@ class OzolioProvider(Provider):
         if not iframe_blocks:
             raise ValueError("Could not find Ozolio object ID")
 
-        # Oakland has multiple Ozolio embeds, some hidden by Webflow.
+        # Some pages hide additional Ozolio embeds.
         # Prefer an iframe whose nearby wrapper is not marked w-condition-invisible.
         visible_matches = []
 

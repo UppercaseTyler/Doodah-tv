@@ -208,7 +208,7 @@ Dayparts generate larger programme blocks based on the local time of the camera:
 
 Dayparts use the camera’s IANA timezone, defaulting to `America/New_York`.
 
-A separate `dayparts_name` allows natural guide titles such as `Morning at Oakland Zoo` without requiring the IPTV channel name itself to use that wording.
+A separate `dayparts_name` allows natural guide titles such as `Morning at the Harbor` without requiring the IPTV channel name itself to use that wording.
 
 The optional `dayparts_dst_shift` moves the six boundaries one hour
 earlier while the camera observes daylight saving time. Determine each
@@ -329,8 +329,7 @@ redirects so the extractor can follow them at tune time. No lineup scan
 runs in the server. Preview time includes local decoding and excludes the
 bridge, Plex and the viewer's device.
 
-Bridge-specific tuning belongs in operator documentation. See the
-[Toledo startup notes](docs/toledo-startup.md) for an example.
+Bridge-specific tuning belongs in operator documentation.
 
 ## Configuration
 
@@ -344,12 +343,12 @@ as Doodah and decodes a single frame. Saving never reloads the running server.
 
 ```yaml
 channels:
-  - name: Oakland Zoo Giraffes
+  - name: Harbor View
     number: 101
     enabled: true
-    source: ozolio
-    url: https://www.ozolio.com/explore/EXAMPLE
-    guide_description: Live giraffe habitat from the Oakland Zoo.
+    source: hls
+    url: https://example.org/live/index.m3u8
+    guide_description: A view across the harbor.
 ```
 
 The README is the primary user-facing configuration reference. This document records the architectural decisions behind that configuration.

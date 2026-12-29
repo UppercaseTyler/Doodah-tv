@@ -13,7 +13,7 @@ from providers.ozolio import OzolioProvider
 from server import DoodahRequestHandler
 
 
-CHANNEL = dict(name="Beluga", number=207, enabled=True, source="ozolio", url="https://camera.example")
+CHANNEL = dict(name="Sample", number=207, enabled=True, source="ozolio", url="https://camera.example")
 SERVER = dict(host="192.0.2.1", port=8090)
 
 
@@ -193,7 +193,7 @@ class MJPEGRouteTests(unittest.TestCase):
     def test_initial_request_starts_worker_and_next_playlist_request_reuses_it(self, providers, manager, config, log):
         manager.existing_playlist.return_value = None
         manager.get_or_start.return_value = Path("output/mjpeg/test/playlist.m3u8")
-        providers["ozolio"].resolve.return_value = ResolvedStream(**{k: CHANNEL[k] for k in ("name", "number", "enabled", "source")}, url="https://camera.example/mjpeg", guide_title="Beluga", guide_description="", media_format="MJPEG")
+        providers["ozolio"].resolve.return_value = ResolvedStream(**{k: CHANNEL[k] for k in ("name", "number", "enabled", "source")}, url="https://camera.example/mjpeg", guide_title="Sample", guide_description="", media_format="MJPEG")
         h = self.handler()
         h.serve_channel("/channel/207")
         h.send_header.assert_any_call("Location", "http://192.0.2.1:8090/mjpeg/207/playlist.m3u8")

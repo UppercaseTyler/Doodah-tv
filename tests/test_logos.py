@@ -43,9 +43,9 @@ class ChannelLogoTests(unittest.TestCase):
                 self.assert_metadata_logo(channel, DEFAULT_URL)
 
     def test_existing_local_zoo_image_used_in_both_formats(self):
-        (self.root / "toledo.png").write_bytes(b"example image")
-        self.assert_metadata_logo(dict(CHANNEL, logo="toledo.png"),
-                                  "http://192.0.2.10:8090/logos/toledo.png")
+        (self.root / "sample.png").write_bytes(b"example image")
+        self.assert_metadata_logo(dict(CHANNEL, logo="sample.png"),
+                                  "http://192.0.2.10:8090/logos/sample.png")
 
     def test_missing_zoo_file_and_directory_fall_back(self):
         self.assert_metadata_logo(dict(CHANNEL, logo="missing.png"), DEFAULT_URL)
@@ -63,9 +63,9 @@ class ChannelLogoTests(unittest.TestCase):
         self.assertEqual(root.find("channel/icon").get("src"), url)
 
     def test_filename_spaces_are_encoded(self):
-        (self.root / "toledo zoo.png").write_bytes(b"example image")
-        self.assert_metadata_logo(dict(CHANNEL, logo="toledo zoo.png"),
-                                  "http://192.0.2.10:8090/logos/toledo%20zoo.png")
+        (self.root / "sample zoo.png").write_bytes(b"example image")
+        self.assert_metadata_logo(dict(CHANNEL, logo="sample zoo.png"),
+                                  "http://192.0.2.10:8090/logos/sample%20zoo.png")
 
     def test_unsupported_url_scheme_is_rejected(self):
         with self.assertRaises(ValueError):
@@ -82,10 +82,10 @@ class LogoRouteTests(unittest.TestCase):
 
     @patch("server.log")
     def test_encoded_filename_is_decoded_for_local_file(self, log):
-        handler = self.handler("/logos/toledo%20zoo.png")
+        handler = self.handler("/logos/sample%20zoo.png")
         handler.do_GET()
         handler.serve_file.assert_called_once_with(
-            Path("assets/logos/toledo zoo.png"), "image/png")
+            Path("assets/logos/sample zoo.png"), "image/png")
 
     @patch("server.log")
     def test_decoded_path_cannot_escape_logo_directory(self, log):

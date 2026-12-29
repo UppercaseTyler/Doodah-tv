@@ -58,7 +58,7 @@ def camera_title(tag):
         return title
 
     headings = ["h1", "h2", "h3", "h4", "h5"]
-    # Some camera cards (Toledo Zoo) put the heading after the player.
+    # Some camera cards put the heading after the player.
     # Never borrow a following heading from a neighbouring camera.
     if tag.name == "iframe":
         for container in tag.parents:

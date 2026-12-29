@@ -19,7 +19,35 @@ from zookeeper.schedule import BlockDialog, ScheduleDialog
 from zookeeper.discovery import parse_page, source_for
 
 
+SAMPLE = DEFAULT.replace("channels: []", """channels:
+  - {name: First, number: 101, enabled: false, source: hls, url: https://example.org/live.m3u8}
+  - name: Second
+    number: 102
+    enabled: false
+    source: ozolio
+    # Select a specific camera
+    url: https://example.org/player
+    dayparts_theme: standard
+    guide_style: dayparts
+    timezone: America/New_York""")
+
+
+def write_logo(path, color):
+    from PySide6.QtGui import QImage
+    image = QImage(16, 16, QImage.Format_RGB32)
+    image.fill(color)
+    if not image.save(str(path)):
+        raise RuntimeError("Could not write test logo")
+
+
 class Tests(unittest.TestCase):
+    def test_empty_starter(self):
+        for text in (DEFAULT, Path("config.example.yaml").read_text()):
+            data = config.load(text)
+            config.validate(data)
+            self.assertEqual(data["channels"], [])
+
+
     def test_preview_diagnostics(self):
         from zookeeper.diagnostics import Issue, MESSAGES
         from zookeeper.worker import preview
@@ -132,7 +160,7 @@ class Tests(unittest.TestCase):
                 config.validate(config.load(text))
 
     def test_lineup_requires_routable_numbers_and_boolean_enabled(self):
-        data = config.load(Path("config.example.yaml").read_text())
+        data = config.load(SAMPLE)
         channel = data["channels"][0]
         del channel["enabled"]
         channel["number"] = 10**18 - 1
@@ -165,7 +193,7 @@ class Tests(unittest.TestCase):
 
     def test_edit_preserves_untouched_fields(self):
         app = QApplication.instance() or QApplication([])
-        data = config.load(Path("config.example.yaml").read_text())
+        data = config.load(SAMPLE)
         channel = data["channels"][0]
         del channel["enabled"]
         channel.update(logo="", custom="keep", server="https://example.org", guide_description=" spaced ")
@@ -185,7 +213,7 @@ class Tests(unittest.TestCase):
     def test_guide_preview(self):
         app = QApplication.instance() or QApplication([])
         apply_theme(app)
-        data = config.load(Path("config.example.yaml").read_text())
+        data = config.load(SAMPLE)
         channel = data["channels"][1]
         editor = Editor(None, data, channel)
         editor.tabs.setCurrentIndex(2)
@@ -211,7 +239,7 @@ class Tests(unittest.TestCase):
 
     def test_guide_schedule_roundtrip_and_preview(self):
         app = QApplication.instance() or QApplication([])
-        data = config.load(Path("config.example.yaml").read_text())
+        data = config.load(SAMPLE)
         channel = data["channels"][1]
         editor = Editor(None, data, channel)
         editor.tabs.setCurrentIndex(2)
@@ -272,7 +300,11 @@ class Tests(unittest.TestCase):
     def test_lineup(self):
         app = QApplication.instance() or QApplication([])
         apply_theme(app)
-        window = Window(Path("config.example.yaml"))
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name).resolve() / "sample.yaml"
+        path.write_text(SAMPLE)
+        window = Window(path)
         window.search.setText("ozolio")
         self.assertEqual(window.list.count(), 1)
         from PySide6.QtCore import Qt
@@ -280,8 +312,11 @@ class Tests(unittest.TestCase):
         window.search.setText("disabled")
         self.assertEqual(window.list.count(), 2)
         logos = window.lineup
-        self.assertTrue(logos.logo("oakland-zoo.png")[1])
-        self.assertFalse(logos.logo("melbourne-zoo.png")[1])
+        with patch("zookeeper.lineup.LOGO", path.parent / "default.png"):
+            write_logo(path.parent / "white.png", 0xffffff)
+            write_logo(path.parent / "black.png", 0)
+            self.assertTrue(logos.logo("white.png")[1])
+            self.assertFalse(logos.logo("black.png")[1])
         self.assertIs(logos.logo("missing.png"), logos.fallback)
 
     def test_lineup_check_skips_and_cancels(self):
@@ -357,7 +392,11 @@ class Tests(unittest.TestCase):
     def test_editor(self):
         app = QApplication.instance() or QApplication([])
         apply_theme(app)
-        window = Window(Path("config.example.yaml"))
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name) / "sample.yaml"
+        path.write_text(SAMPLE)
+        window = Window(path)
         data = config.load(window.text)
         channel = {}
         data["channels"].append(channel)
@@ -387,7 +426,7 @@ class Tests(unittest.TestCase):
                 threading.Thread(target=server.serve_forever, daemon=True).start()
                 try:
                     url = f"http://127.0.0.1:{server.server_port}/"
-                    (base / "logo.png").write_bytes(Path("assets/logos/oakland-zoo.png").read_bytes())
+                    write_logo(base / "logo.png", 0xffffff)
                     logos = window.lineup
                     logos.logo(url + "logo.png")
                     logos.logo(url + "logo.png")

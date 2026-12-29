@@ -2,7 +2,7 @@
 
 Doodah-TV is a lightweight Python application that turns live internet streams into IPTV channels for use with Plex and other IPTV clients.
 
-It was originally built for a very important use case: putting live zoo cameras on the television for my daughter.
+The download starts with an empty lineup. Add your own streams to get started.
 
 Doodah resolves provider-specific stream URLs, generates an M3U playlist and XMLTV guide, and provides a stable channel URL that an IPTV bridge can use. When a provider is unavailable, Doodah can serve a local offline fallback instead.
 
@@ -49,8 +49,8 @@ CRF 28, and a 4 Mbps video rate-control ceiling (short bursts can exceed this).
 The source provides no audio. The conversion is lossy; this is not a direct copy.
 
 - One encoder and upstream MJPEG connection are shared by viewers of a channel.
-- The first viewer waits for an HLS segment, typically about four seconds in our
-  Beluga tests; startup times out after 12 seconds.
+- The first viewer waits for an HLS segment, typically about four seconds in tests.
+  Startup times out after 12 seconds.
 - Playlist and segment requests keep the worker alive. After 30 seconds without
   requests, cleanup stops the encoder and removes its files, normally within an
   additional five seconds. A bridge that keeps fetching counts as an active viewer.
@@ -63,7 +63,7 @@ The source provides no audio. The conversion is lossy; this is not a direct copy
   encoder run's segments in a separate namespace to avoid stale cached segments.
 
 MJPEG moves live media through Doodah and consumes CPU plus provider bandwidth
-only while the worker is active (including its shutdown grace period). Beluga's
+only while the worker is active (including its shutdown grace period). A test
 1080p source measured roughly 16 Mbps incoming, even though converted HLS was much
 smaller. In short tests, this encoding profile used about 24% of one CPU core.
 Performance and bitrate depend on hardware and camera content. This path
@@ -91,21 +91,21 @@ Channels are configured in a local `config.yaml`. Create it from the committed e
 cp config.example.yaml config.yaml
 ```
 
-Edit the server address and replace the placeholder cameras before enabling them.
 The live config and deployment backups are ignored by Git and excluded from Docker builds.
 Keep a separate backup of your config; Git does not preserve it.
 
-A typical channel looks like:
+Set `server.host` to an address your clients can reach. Replace `channels: []`
+with a list like this, using your own stream URL and a unique number.
 
 ```yaml
 channels:
-  - name: Oakland Zoo Giraffes
+  - name: Harbor View
     number: 101
     enabled: true
-    source: ozolio
-    url: https://www.ozolio.com/explore/EXAMPLE
+    source: hls
+    url: https://example.org/live/index.m3u8
     guide_style: simple
-    guide_description: Live giraffe habitat from the Oakland Zoo.
+    guide_description: A view across the harbor.
 ```
 
 Channel fields are intentionally ordered from user-facing identity to implementation details.
@@ -130,16 +130,14 @@ can display it. This requires client access to `raw.githubusercontent.com`.
 For Plex, prefer a direct HTTPS PNG URL from the organization’s website:
 
 ```yaml
-logo: https://www.toledozoo.org/apple-touch-icon.png
+logo: https://example.org/logo.png
 ```
 
-See [channel logo sources](docs/channel-logos.md) for the selected official artwork.
-
-To use a zoo's logo, put an image in
+To use your own logo, put an image in
 `assets/logos/` and add its filename to the channel:
 
 ```yaml
-logo: toledo-zoo.png
+logo: harbor.png
 ```
 
 An omitted or blank `logo`, or a missing local image, falls back to
@@ -161,15 +159,11 @@ Current providers:
 - YouTube
 - Ozolio
 
-Planned providers:
-
-- EarthCam
-
 ### Guide style specific fields
 
 | Field | Required | Description |
 | --- | --- | --- |
-| `dayparts_name` | No | Friendly location name used in Dayparts titles, such as `Morning at Oakland Zoo`. |
+| `dayparts_name` | No | Friendly location name used in Dayparts titles, such as `Morning at the Harbor`. |
 | `dayparts_theme` | No | Options: `standard` (default), `fantasy`, `poetic`, `aquarium`, `bananas`, `random` |
 | `timezone` | No | Camera timezone for Dayparts and custom blocks, such as `America/Denver`. Defaults to `America/New_York`. |
 | `dayparts_dst_shift` | No | Set to `true` to move Dayparts one hour earlier during daylight saving time. Defaults to `false`. |
@@ -181,7 +175,7 @@ Planned providers:
 ```yaml
 server:
   bind: 0.0.0.0
-  host: 192.168.1.100
+  host: localhost
   port: 8090
   automatic_recovery: false
 ```
@@ -249,8 +243,8 @@ Doodah cannot see playback failures after an upstream redirect. A player that
 never retries, or retries only after a long viewing session, can miss fallback.
 Reopening a confirmed stream skips the extra check.
 
-The [recovery test report](docs/sleeping-giraffe-recovery.md) covers isolated
-Dispatcharr trials, resource costs and remaining Plex checks.
+See [recovery testing](docs/sleeping-giraffe-recovery.md) for bridge limitations
+and client checks.
 
 ## Guide
 
@@ -262,7 +256,9 @@ Doodah generates seven days of XMLTV with two supported styles:
 By default, Overnight runs continuously from 22:00 to 07:00 across midnight.
 The `random` theme deterministically chooses `standard`, `fantasy`, or `poetic`
 for each date/channel/daypart; `aquarium` and `bananas` are explicit-only.
-See `config.example.yaml` for all Dayparts options and defaults.
+Morning starts at 07:00, Midday at 11:00, Afternoon at 15:00, Evening at 18:00
+and Twilight at 20:00. The theme defaults to `standard` and the location to the
+channel name. See [guide fields](#guide-style-specific-fields) for options.
 
 ### Custom blocks and scheduled offline hours
 
@@ -275,7 +271,7 @@ The same options work in YAML under a channel with either guide style.
 timezone: America/New_York
 dayparts_dst_shift: true
 guide_blocks:
-  - title: Penguins Eatin’
+  - title: Morning feeding
     start: "10:00"
     end: "10:15"
     description: Join the keepers for the morning penguin feeding.
@@ -360,9 +356,8 @@ See `architecture.md` for the design principles and internal component responsib
 ### A channel resolves quickly but takes a long time to start
 
 Compare Doodah's response time with the bridge's buffer-ready time. Very
-low-bitrate streams can take longer to fill a fixed byte buffer. See the
-[Toledo case study and rollback steps](docs/toledo-startup.md) before
-changing any profile. The workaround adds local traffic during playback.
+low-bitrate streams can take longer to fill a fixed byte buffer. Check the bridge’s buffering settings before adjusting individual stream profiles.
+Padding a stream increases local traffic during playback.
 
 ### Resolving the wrong video (or no video) from Ozolio
 
@@ -376,12 +371,6 @@ The object ID can usually be found using your browser's developer tools.
 
 If that still doesn't work, the stream may use an Ozolio implementation that Doodah does not support yet.
 
-## Why "Doodah-TV"?
-
-Scarlett, my daughter, calls giraffes "doodahs." This project started as a way to preserve one of her favorite zoo livestreams after it disappeared from YouTube, and eventually grew into the idea of turning public livestreams into a browsable television experience.
-
-I hope it will help other families discover their favorite toddler tv channels.
-
 ## License
 
 Copyright (c) 2026 Tyler Kimbley.
@@ -394,9 +383,6 @@ You may use, modify, and redistribute Doodah-TV under the GPLv3, including
 commercially. Distribution of covered modified versions must comply with the
 GPLv3's source-code and licensing requirements. The software comes without
 warranty. See [LICENSE](LICENSE) for the full terms.
-
-Bundled third-party organization logos retain their owners’ rights and are
-excluded from the GPL grant. See [artwork sources and notices](assets/logos/THIRD-PARTY.md).
 
 External services, livestream content, and separately installed software such
 as Dispatcharr retain their respective licenses and terms; Doodah's license
@@ -418,7 +404,7 @@ The app opens `config.yaml` if present. Pass another path after `-m zookeeper`
 or use Open. New file starts with an empty lineup and a localhost server.
 Set the host to an address your bridge can reach before using it.
 
-1. Choose **Add / Discover** and paste a direct URL or a trusted public zoo page.
+1. Choose **Add / Discover** and paste a direct URL or a trusted public camera page.
    Recognized URLs select a source. Choose a source manually to override it.
    Select the blank entry to resume automatic detection.
 2. Choose **Discover cameras** to scan static HTML for YouTube, Ozolio and HLS
@@ -489,8 +475,6 @@ to appear in this copy. YouTube may require a separate Deno installation.
 This is an ad hoc signed local build for the build Mac's architecture.
 It has no Apple notarization. Keep configs outside the generated app and
 build directories, which are replaced on rebuild.
-
-See the [project backlog](docs/backlog.md) for outstanding checks and deferred work.
 
 ### Limitations and possible follow-ups
 
