@@ -13,3 +13,6 @@ threadfin
 dispatcharr
 *.log
 zookeeper/
+
+# Local notes and documentation are not runtime assets
+/*.md

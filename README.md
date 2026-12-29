@@ -65,8 +65,8 @@ The source provides no audio. The conversion is lossy; this is not a direct copy
 MJPEG moves live media through Doodah and consumes CPU plus provider bandwidth
 only while the worker is active (including its shutdown grace period). Beluga's
 1080p source measured roughly 16 Mbps incoming, even though converted HLS was much
-smaller. Short Elrond tests of this encoding profile used about 24% of one CPU
-core; performance and bitrate depend on hardware and camera content. This path
+smaller. In short tests, this encoding profile used about 24% of one CPU core.
+Performance and bitrate depend on hardware and camera content. This path
 uses software encoding and does not require a host-specific hardware helper.
 
 ## Features

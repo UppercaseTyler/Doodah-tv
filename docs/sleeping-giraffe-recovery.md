@@ -1,11 +1,11 @@
 # Sleeping Giraffe recovery
 
-December 26, 2026 · Gandalf development tests · Opt-in
+December 26, 2026 · Isolated development tests · Opt-in
 
 **Five consecutive isolated Dispatcharr trials recovered moving video and
 audio on a single downstream connection.** MPEG-TS timestamps jumped back
 during each handoff. Leave recovery off by default until a Plex client test
-shows how that player handles the switch. Elrond was not changed.
+shows how that player handles the switch.
 
 ## Implementation trials
 
@@ -48,7 +48,7 @@ The bundled fallback now includes silent 48 kHz stereo AAC. The original
 video packets matched byte for byte. The file grew from 4,194,024 to
 4,225,374 bytes (0.75%). Both tracks are copied at runtime.
 
-### Resource checks on Gandalf
+### Resource use in development
 
 The loopback fallback test used macOS arm64 FFmpeg 9.0, a synthetic resolution
 failure and the bundled clip. The first playlist took 1.52 seconds. After the
@@ -102,7 +102,7 @@ December 25, 2026 · Doodah commit `901e73a`
   other reset paths. The 30-second stable threshold resets stream rotation
   bookkeeping, not that failure counter (198–221). Downstream TS keepalives
   are conditional and bounded (`output/ts/generator.py`, 311–406).
-- A direct FFmpeg client on Gandalf reloaded the frozen playlist until killed
+- A direct FFmpeg client in the test environment reloaded the frozen playlist until killed
   at the 19-second test deadline. A terminal playlist and an HTTP 410 both
   ended their readers. Neither reader reopened the channel by itself. A new
   client could tune the recovered stream. Prefer the explicit end marker so
@@ -110,12 +110,11 @@ December 25, 2026 · Doodah commit `901e73a`
 
 ### Isolated bridge experiment
 
-Gandalf ran the same arm64 Dispatcharr image as production, digest
+The test server ran the arm64 Dispatcharr image with digest
 `sha256:96bc548978c68e684677da7895692eeeefb7f0b2edfa38311dac2b702c61d236`.
 The disposable container had no external networking, published ports, production
-data or host mounts. It was stopped and removed. The image remains cached.
-The untracked experiment scripts are in `output/recovery-lab/` on Gandalf.
-They are lab fixtures only. Never point them at an existing bridge.
+data or host mounts. It was stopped and removed. Run these trials only against a
+disposable bridge.
 
 1. Create a new synthetic channel per trial in an empty lab database. Use
    the stock FFmpeg profile or replace `-map 0` with `-map 0:v:0 -map 0:a:0?`.
@@ -265,7 +264,7 @@ the shared tune handling, provider fixes and fallback media independently
 of any bridge change. Trial automatic recovery separately with an actual
 Plex client. There is no requirement to install the experimental bridge code.
 
-### Candidate verification on Gandalf
+### Candidate verification in development
 
 - A fresh arm64 Doodah image built from the repository Dockerfile included
   Deno, yt-dlp 2026.12.06 and FFmpeg/ffprobe 7.1.6. The dependency check and
